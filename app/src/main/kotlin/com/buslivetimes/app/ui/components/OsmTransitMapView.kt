@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,7 +98,11 @@ fun OsmTransitMapView(
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             controller.setZoom(16.0)
-            val initial = userLocation?.let { GeoPoint(it.latitude, it.longitude) }
+            val selectedGeo = stops.firstOrNull { it.id == selectedStopId }?.let {
+                GeoPoint(it.latitude, it.longitude)
+            }
+            val initial = selectedGeo
+                ?: userLocation?.let { GeoPoint(it.latitude, it.longitude) }
                 ?: GeoPoint(51.4712, 0.1652)
             controller.setCenter(initial)
         }
@@ -126,9 +131,12 @@ fun OsmTransitMapView(
         }
     }
 
-    // ONLY recenter when recenterTrigger explicitly changes (initial fix or Locate Me tap),
-    // never on background GPS jitter so the user's zoom & pan stay untouched!
+    // ONLY recenter when recenterTrigger genuinely increments while this map is on screen
+    // (e.g. Locate Me button), never on re-entering from another tab or detail screen!
+    val lastHandledTrigger = remember { mutableIntStateOf(recenterTrigger) }
     LaunchedEffect(recenterTrigger) {
+        if (recenterTrigger == lastHandledTrigger.intValue) return@LaunchedEffect
+        lastHandledTrigger.intValue = recenterTrigger
         val loc = userLocation ?: return@LaunchedEffect
         val target = GeoPoint(loc.latitude, loc.longitude)
         val keepZoom = mapView.zoomLevelDouble.coerceAtLeast(15.8)

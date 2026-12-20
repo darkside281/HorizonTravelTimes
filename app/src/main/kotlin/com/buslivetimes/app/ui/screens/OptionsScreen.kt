@@ -72,6 +72,7 @@ fun OptionsScreen(
     onSelectThemeMode: (AppThemeMode) -> Unit = {},
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
+    onToggleShowSmsShortcut: () -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -256,6 +257,18 @@ fun OptionsScreen(
                 onCheckedChange = { onToggleShowTrainStations() },
                 activeTrackColor = Color(0xFF6366F1),
                 activeThumbColor = Color.White
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.Search,
+                iconTint = if (uiState.showSmsShortcut) Color(0xFF38BDF8) else colors.textSecondary,
+                iconBg = if (uiState.showSmsShortcut) Color(0x2038BDF8) else colors.cardElevated,
+                title = "Offline SMS 87287 Button",
+                subtitle = "Show quick SMS stop-code lookup button on London stops",
+                checked = uiState.showSmsShortcut,
+                onCheckedChange = { onToggleShowSmsShortcut() },
+                activeTrackColor = Color(0xFF38BDF8),
+                activeThumbColor = Color(0xFF061B2B)
             )
         }
 

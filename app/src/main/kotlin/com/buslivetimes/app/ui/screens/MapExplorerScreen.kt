@@ -77,6 +77,7 @@ fun MapExplorerScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
+    val context = LocalContext.current
     var sheetExpanded by remember { mutableStateOf(false) }
     var showUpcomingStopsPopup by remember { mutableStateOf(false) }
     val selectedStop = uiState.selectedStop
@@ -359,8 +360,19 @@ fun MapExplorerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val cleanSubtitle = buildList {
+                            when {
+                                selectedStop.isTrainStation -> Unit
+                                !selectedStop.stopLetter.isNullOrBlank() -> add("Stop ${selectedStop.stopLetter}")
+                                selectedStop.bay.isNotBlank() && !selectedStop.bay.equals("Bus Stop", ignoreCase = true) -> add(selectedStop.bay)
+                            }
+                            if (selectedStop.streetHint.isNotBlank() && !selectedStop.streetHint.startsWith("TfL Bus Stop")) {
+                                add(selectedStop.streetHint)
+                            }
+                            add(if (selectedStop.isTrainStation) "Tap for calling stops" else "Tap for stops")
+                        }.distinct().joinToString(" • ")
                         Text(
-                            text = "Stop #${selectedStop.stopCode} • ${selectedStop.streetHint} • Tap for stops",
+                            text = cleanSubtitle,
                             color = colors.textSecondary,
                             fontSize = 11.sp,
                             maxLines = 1,
@@ -542,6 +554,34 @@ fun MapExplorerScreen(
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
+                                }
+                            }
+                            if (uiState.showSmsShortcut && !selectedStop.isTrainStation && selectedStop.stopCode.isNotBlank()) {
+                                item {
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                val smsIntent = Intent(
+                                                    Intent.ACTION_SENDTO,
+                                                    Uri.parse("smsto:87287")
+                                                ).apply {
+                                                    putExtra("sms_body", selectedStop.stopCode)
+                                                }
+                                                runCatching { context.startActivity(smsIntent) }
+                                            },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.chipSelectedBg,
+                                        border = BorderStroke(0.5.dp, colors.chipSelectedBorder)
+                                    ) {
+                                        Text(
+                                            text = "SMS 87287",
+                                            color = colors.chipSelectedText,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

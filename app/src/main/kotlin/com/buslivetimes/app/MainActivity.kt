@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         viewModel.setThemeMode(AppPreferences.getThemeMode(this))
         viewModel.setShowLiveBusesOnMap(AppPreferences.isShowLiveBusesEnabled(this))
         viewModel.setShowTrainStations(AppPreferences.isShowTrainStationsEnabled(this))
+        viewModel.setShowSmsShortcut(AppPreferences.isShowSmsShortcutEnabled(this))
         viewModel.setSavedStops(AppPreferences.loadSavedStops(this))
         viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(this))
         viewModel.setNationalRailToken(AppPreferences.getNationalRailToken(this))
@@ -173,6 +174,10 @@ class MainActivity : ComponentActivity() {
                     onToggleShowTrainStations = {
                         val enabled = viewModel.toggleShowTrainStations()
                         AppPreferences.setShowTrainStationsEnabled(context, enabled)
+                    },
+                    onToggleShowSmsShortcut = {
+                        val enabled = viewModel.toggleShowSmsShortcut()
+                        AppPreferences.setShowSmsShortcutEnabled(context, enabled)
                     },
                     onToggleRouteFilter = { routeNum ->
                         val updated = viewModel.toggleRouteForSelectedStop(routeNum)

@@ -55,14 +55,30 @@ data class JourneyLeg(
     val instruction: String,
     val durationMinutes: Int,
     val departureName: String,
-    val arrivalName: String
+    val arrivalName: String,
+    val departureTime: String = "",
+    val arrivalTime: String = "",
+    val departureStopLetter: String = "",
+    val arrivalStopLetter: String = "",
+    val intermediateStops: List<String> = emptyList()
 )
 
 data class PlannedJourney(
     val durationMinutes: Int,
     val startTime: String,
     val arrivalTime: String,
-    val legs: List<JourneyLeg>
+    val legs: List<JourneyLeg>,
+    val farePounds: Double? = null,
+    val firstDepartureStop: String = ""
+)
+
+data class GroupedJourneyPlan(
+    val suggested: List<PlannedJourney> = emptyList(),
+    val busOnly: List<PlannedJourney> = emptyList(),
+    val railOnly: List<PlannedJourney> = emptyList(),
+    val stepFree: List<PlannedJourney> = emptyList(),
+    val walkMinutes: Int? = null,
+    val cycleMinutes: Int? = null
 )
 
 data class MapPoint(val x: Float, val y: Float)
@@ -158,7 +174,8 @@ data class BusArrival(
     val stopSequence: List<String>,
     val activeStopIndex: Int,
     val vehicleId: String = "",
-    val direction: String = ""
+    val direction: String = "",
+    val isTrain: Boolean = false
 ) {
     val isDue: Boolean
         get() = etaSeconds <= 45

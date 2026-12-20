@@ -14,7 +14,10 @@ data class BustimesVehicle(
     val latitude: Double,
     val longitude: Double,
     val headingDegrees: Float?,
-    val delaySeconds: Int?
+    val delaySeconds: Int?,
+    val operatorName: String = "",
+    val vehicleType: String = "",
+    val liveryColour: String = ""
 )
 
 object BustimesClient {
@@ -59,8 +62,15 @@ object BustimesClient {
                         val lat = coords.optDouble(1, Double.NaN)
                         if (lat.isNaN() || lon.isNaN()) continue
 
-                        val lineName = obj.optJSONObject("service")?.optString("line_name").orEmpty()
-                        val vehicleName = obj.optJSONObject("vehicle")?.optString("name").orEmpty()
+                        val serviceObj = obj.optJSONObject("service")
+                        val vehicleObj = obj.optJSONObject("vehicle")
+                        val lineName = serviceObj?.optString("line_name").orEmpty()
+                        val vehicleName = vehicleObj?.optString("name").orEmpty()
+                        val operatorName = vehicleObj?.optString("operator").orEmpty()
+                            .ifBlank { serviceObj?.optString("operator").orEmpty() }
+                        val vehicleType = vehicleObj?.optJSONObject("type")?.optString("name").orEmpty()
+                            .ifBlank { vehicleObj?.optString("type").orEmpty() }
+                        val liveryColour = vehicleObj?.optString("colour").orEmpty()
                         val destination = obj.optString("destination").orEmpty()
                         val heading = if (obj.has("heading") && !obj.isNull("heading")) {
                             obj.optDouble("heading").toFloat()
@@ -77,7 +87,10 @@ object BustimesClient {
                                 latitude = lat,
                                 longitude = lon,
                                 headingDegrees = heading,
-                                delaySeconds = delay
+                                delaySeconds = delay,
+                                operatorName = operatorName,
+                                vehicleType = vehicleType,
+                                liveryColour = liveryColour
                             )
                         )
                     }

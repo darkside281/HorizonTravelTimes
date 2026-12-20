@@ -11,6 +11,7 @@ object AppPreferences {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_SHOW_LIVE_BUSES = "show_live_buses_on_map"
     private const val KEY_SHOW_TRAIN_STATIONS = "show_train_stations"
+    private const val KEY_SHOW_SMS_SHORTCUT = "show_sms_shortcut"
     private const val KEY_SAVED_STOPS = "saved_stops_json"
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
     private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
@@ -67,6 +68,18 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_SHOW_TRAIN_STATIONS, enabled)
+            .apply()
+    }
+
+    fun isShowSmsShortcutEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_SMS_SHORTCUT, true)
+    }
+
+    fun setShowSmsShortcutEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_SMS_SHORTCUT, enabled)
             .apply()
     }
 

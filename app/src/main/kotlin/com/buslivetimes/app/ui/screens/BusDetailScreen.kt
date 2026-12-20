@@ -1,5 +1,9 @@
 package com.buslivetimes.app.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,20 +30,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buslivetimes.app.data.BusArrival
+import com.buslivetimes.app.data.BusArrivalAlertManager
 import com.buslivetimes.app.data.BusStatus
+import com.buslivetimes.app.data.BustimesVehicle
+import com.buslivetimes.app.data.MapPoint
+import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.ui.components.LivePulseDot
 import com.buslivetimes.app.ui.components.RouteBadge
 import com.buslivetimes.app.ui.components.StatusPill
 import com.buslivetimes.app.ui.components.TransitIcons
+import com.buslivetimes.app.ui.components.UpcomingStopsDialog
 import com.buslivetimes.app.ui.components.formatClockArrival
 import com.buslivetimes.app.ui.theme.TransitTheme
 
@@ -55,6 +69,8 @@ fun BusDetailScreen(
     isDarkMode: Boolean,
     isRefreshing: Boolean = false,
     lastUpdatedSecondsAgo: Int = 0,
+    bustimesVehicle: BustimesVehicle? = null,
+    nextBusGapMinutes: Int? = null,
     onToggleDarkMode: () -> Unit,
     onToggleSave: () -> Unit,
     onToggleTrack: () -> Unit,
@@ -63,8 +79,42 @@ fun BusDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
+    val context = LocalContext.current
     val isDelay = arrival.status == BusStatus.SLIGHT_DELAY
     val accentColor = if (isDelay) colors.delayWarning else colors.livePositive
+    var alertMinutes by remember(arrival.id) {
+        mutableStateOf(
+            BusArrivalAlertManager.activeAlert?.takeIf { it.arrivalId == arrival.id }?.targetMinutes
+        )
+    }
+    var showCallingStopsPopup by remember { mutableStateOf(false) }
+
+    if (showCallingStopsPopup) {
+        UpcomingStopsDialog(
+            stop = RouteStop(
+                id = arrival.stopId,
+                name = arrival.stopName,
+                bay = arrival.bay,
+                position = MapPoint(0.5f, 0.5f),
+                servingRoutes = listOf(arrival.routeId),
+                isTrainStation = arrival.isTrain
+            ),
+            preferredDirection = arrival.direction.takeIf { it.isNotBlank() },
+            destinationHint = arrival.destination.takeIf { it.isNotBlank() },
+            onDismiss = { showCallingStopsPopup = false }
+        )
+    }
+    var pendingAlertMinutes by remember { mutableStateOf<Int?>(null) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val mins = pendingAlertMinutes
+        pendingAlertMinutes = null
+        if (granted && mins != null) {
+            BusArrivalAlertManager.scheduleAlert(context, arrival, mins)
+            alertMinutes = mins
+        }
+    }
 
     Column(
         modifier = modifier
@@ -103,7 +153,10 @@ fun BusDetailScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${arrival.routeName} • ${arrival.bay}",
+                    text = listOf(arrival.routeName, arrival.bay)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" • "),
                     color = colors.textSecondary,
                     fontSize = 12.sp
                 )
@@ -188,7 +241,52 @@ fun BusDetailScreen(
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
-                StatusPill(status = arrival.status)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(status = arrival.status)
+                    // Real Early / On-Time / Late badge from bustimes.org delaySeconds
+                    val delaySec = bustimesVehicle?.delaySeconds
+                    if (delaySec != null) {
+                        val (delayLabel, delayColor) = when {
+                            delaySec <= -60 -> "${(-delaySec / 60)}m Early" to Color(0xFF38BDF8)
+                            delaySec >= 60 -> "+${delaySec / 60}m Late" to colors.delayWarning
+                            else -> "On Time" to colors.livePositive
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = delayColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, delayColor.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = delayLabel,
+                                color = delayColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    // Live headway & bunching badge (only flag bunching on buses, not multi-platform trains)
+                    if (nextBusGapMinutes != null && (!arrival.isTrain || nextBusGapMinutes > 0)) {
+                        val isBunched = !arrival.isTrain && nextBusGapMinutes <= 2
+                        val gapColor = if (isBunched) colors.delayWarning else colors.textSecondary
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isBunched) colors.delayWarning.copy(alpha = 0.15f) else colors.cardElevated,
+                            border = BorderStroke(1.dp, if (isBunched) colors.delayWarning else colors.cardBorder)
+                        ) {
+                            Text(
+                                text = if (isBunched) "Bunched (${nextBusGapMinutes}m gap)" else "Next in ${nextBusGapMinutes}m",
+                                color = gapColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,8 +356,8 @@ fun BusDetailScreen(
                         ) {
                             if (isCurrent) {
                                 Icon(
-                                    imageVector = TransitIcons.Bus,
-                                    contentDescription = "Bus location",
+                                    imageVector = if (arrival.isTrain) TransitIcons.ClockBoard else TransitIcons.Bus,
+                                    contentDescription = if (arrival.isTrain) "Train location" else "Bus location",
                                     tint = accentColor,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -330,25 +428,31 @@ fun BusDetailScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = TransitIcons.Bus,
-                        contentDescription = "Vehicle details",
+                        imageVector = if (arrival.isTrain) TransitIcons.ClockBoard else TransitIcons.Bus,
+                        contentDescription = if (arrival.isTrain) "Train details" else "Vehicle details",
                         tint = accentColor,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = if (arrival.vehicleId.isNotBlank()) {
-                                "Vehicle ${arrival.vehicleId}"
-                            } else {
-                                arrival.routeName
+                            text = when {
+                                arrival.isTrain && arrival.bay.isNotBlank() -> "${arrival.routeNumber} • ${arrival.bay}"
+                                arrival.isTrain -> "${arrival.routeNumber} train service"
+                                arrival.vehicleId.isNotBlank() -> "Vehicle ${arrival.vehicleId}"
+                                else -> arrival.routeName
                             },
                             color = colors.textPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                        val extraDetails = buildList {
+                            bustimesVehicle?.operatorName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            bustimesVehicle?.vehicleType?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            add(if (arrival.isLiveGps) "Live GPS feed" else "Scheduled timetable")
+                        }.joinToString(" • ")
                         Text(
-                            text = if (arrival.isLiveGps) "Live GPS feed" else "Scheduled timetable",
+                            text = extraDetails,
                             color = colors.textSecondary,
                             fontSize = 11.sp
                         )
@@ -373,9 +477,110 @@ fun BusDetailScreen(
             }
         }
 
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Arrival alert chips ("Notify me when X min away")
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = colors.cardSurface,
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (alertMinutes != null) "Alert set (${alertMinutes}m)" else "Notify me",
+                    color = if (alertMinutes != null) accentColor else colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(2, 3, 5).forEach { mins ->
+                        val active = alertMinutes == mins
+                        val enabled = arrival.etaSeconds > mins * 45
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = enabled || active) {
+                                    if (active) {
+                                        BusArrivalAlertManager.cancelAlert()
+                                        alertMinutes = null
+                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !BusArrivalAlertManager.hasNotificationPermission(context)
+                                    ) {
+                                        pendingAlertMinutes = mins
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        BusArrivalAlertManager.scheduleAlert(context, arrival, mins)
+                                        alertMinutes = mins
+                                    }
+                                },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) colors.chipSelectedBg else colors.cardElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) accentColor else colors.cardBorder
+                            )
+                        ) {
+                            Text(
+                                text = if (active) "${mins}m ✓" else "${mins}m",
+                                color = when {
+                                    active -> accentColor
+                                    enabled -> colors.textPrimary
+                                    else -> colors.textSecondary.copy(alpha = 0.45f)
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // View calling stops / timetable popup (works for both trains and buses)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { showCallingStopsPopup = true },
+            shape = RoundedCornerShape(14.dp),
+            color = colors.chipSelectedBg,
+            border = BorderStroke(1.dp, colors.chipSelectedBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (arrival.isTrain) "View calling stops & timetable" else "View upcoming stops & timetable",
+                    color = colors.chipSelectedText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "→",
+                    color = colors.chipSelectedText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.weight(1f))
 
-        // Primary Track Bus CTA (glowing mint in dark mode, electric blue in light mode)
+        // Primary Track CTA (glowing mint in dark mode, electric blue in light mode)
         Button(
             onClick = onToggleTrack,
             modifier = Modifier
@@ -394,7 +599,11 @@ fun BusDetailScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(
-                    text = if (isTracked) "Tracking Live on Map" else "Track Bus",
+                    text = when {
+                        isTracked -> "Tracking Live on Map"
+                        arrival.isTrain -> "Track Train"
+                        else -> "Track Bus"
+                    },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )

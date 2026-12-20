@@ -1,5 +1,9 @@
 package com.buslivetimes.app.ui.components
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,15 +44,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.buslivetimes.app.data.BusArrivalAlertManager
 import com.buslivetimes.app.data.OrderedRouteStop
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.TflTransitClient
+import com.buslivetimes.app.ui.screens.LiveJourneyDialog
 import com.buslivetimes.app.ui.theme.TransitTheme
 import java.util.Calendar
 
@@ -56,9 +63,12 @@ import java.util.Calendar
 @Composable
 fun UpcomingStopsDialog(
     stop: RouteStop,
+    preferredDirection: String? = null,
+    destinationHint: String? = null,
     onDismiss: () -> Unit
 ) {
     val colors = TransitTheme.colors
+    val context = LocalContext.current
     val routes = stop.servingRoutes.ifEmpty { listOf("229") }
     var selectedRoute by remember(stop.id) { mutableStateOf(routes.first()) }
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Stops, 1 = Timetable
@@ -66,11 +76,49 @@ fun UpcomingStopsDialog(
     var upcomingStops by remember { mutableStateOf<List<OrderedRouteStop>>(emptyList()) }
     var scheduleName by remember { mutableStateOf("") }
     var timetableTimes by remember { mutableStateOf<List<String>>(emptyList()) }
+    var alertStopId by remember { mutableStateOf(BusArrivalAlertManager.activeStopAlert?.stopId) }
+    var alertFeedback by remember { mutableStateOf<String?>(null) }
+    var pendingStopForAlert by remember { mutableStateOf<OrderedRouteStop?>(null) }
+    var activeJourneyTarget by remember { mutableStateOf<OrderedRouteStop?>(null) }
+
+    val journeyDest = activeJourneyTarget
+    if (journeyDest != null) {
+        val destIdx = upcomingStops.indexOfFirst { it.naptanId == journeyDest.naptanId }
+        val slice = if (destIdx >= 1) upcomingStops.subList(0, destIdx + 1) else upcomingStops
+        LiveJourneyDialog(
+            routeName = selectedRoute,
+            stops = slice,
+            destinationStop = journeyDest,
+            onDismiss = { activeJourneyTarget = null }
+        )
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingStopForAlert
+        pendingStopForAlert = null
+        if (granted && pending != null) {
+            val ok = BusArrivalAlertManager.scheduleStopProximityAlert(context, pending, selectedRoute)
+            if (ok) {
+                alertStopId = pending.naptanId
+                alertFeedback = "We'll notify you within 250 m of ${pending.name}"
+            } else {
+                alertFeedback = "Enable GPS location to set a stop alert."
+            }
+        }
+    }
 
     LaunchedEffect(stop.id, selectedRoute, selectedMode) {
         isLoading = true
         if (selectedMode == 0) {
-            upcomingStops = TflTransitClient.fetchUpcomingStopsAfter(selectedRoute, stop.id)
+            upcomingStops = TflTransitClient.fetchUpcomingStopsAfter(
+                lineId = selectedRoute,
+                stopId = stop.id,
+                preferredDirection = preferredDirection,
+                stopNameHint = stop.name,
+                destinationHint = destinationHint
+            )
         } else {
             val (name, times) = TflTransitClient.fetchStopTimetable(selectedRoute, stop.id)
             scheduleName = name
@@ -308,19 +356,97 @@ fun UpcomingStopsDialog(
                     }
 
                     else -> {
+                        if (alertFeedback != null || alertStopId != null) {
+                            val selectedAlertStop = upcomingStops.firstOrNull { it.naptanId == alertStopId }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.chipSelectedBg,
+                                border = BorderStroke(1.dp, colors.chipSelectedBorder)
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = alertFeedback
+                                            ?: selectedAlertStop?.let { "Alert active within 250 m of ${it.name}" }
+                                            ?: "",
+                                        color = colors.chipSelectedText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (selectedAlertStop != null) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { activeJourneyTarget = selectedAlertStop },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = colors.livePositive
+                                        ) {
+                                            Text(
+                                                text = "Start Live Journey →",
+                                                color = androidx.compose.ui.graphics.Color(0xFF042218),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Tap any upcoming stop to get a 'Get off' alert when nearby",
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                        }
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 380.dp)
+                                .heightIn(max = 360.dp)
                         ) {
                             itemsIndexed(upcomingStops, key = { idx, s -> "${s.naptanId}_$idx" }) { index, nextStop ->
                                 val isCurrent = index == 0
                                 val isLast = index == upcomingStops.lastIndex
+                                val hasAlert = alertStopId == nextStop.naptanId
 
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 2.dp),
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (hasAlert) colors.chipSelectedBg.copy(alpha = 0.6f)
+                                            else androidx.compose.ui.graphics.Color.Transparent
+                                        )
+                                        .clickable(enabled = !isCurrent) {
+                                            if (hasAlert) {
+                                                BusArrivalAlertManager.cancelStopProximityAlert()
+                                                alertStopId = null
+                                                alertFeedback = "Stop alert cancelled."
+                                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                                !BusArrivalAlertManager.hasNotificationPermission(context)
+                                            ) {
+                                                pendingStopForAlert = nextStop
+                                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            } else {
+                                                val ok = BusArrivalAlertManager.scheduleStopProximityAlert(
+                                                    context,
+                                                    nextStop,
+                                                    selectedRoute
+                                                )
+                                                if (ok) {
+                                                    alertStopId = nextStop.naptanId
+                                                    alertFeedback = "We'll notify you within 250 m of ${nextStop.name}"
+                                                } else {
+                                                    alertFeedback = "Enable GPS location to set a stop alert."
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(
@@ -376,7 +502,20 @@ fun UpcomingStopsDialog(
                                         }
                                     }
 
-                                    if (!isCurrent) {
+                                    if (hasAlert) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = colors.livePositive
+                                        ) {
+                                            Text(
+                                                text = "Alert ✓",
+                                                color = androidx.compose.ui.graphics.Color(0xFF042218),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else if (!isCurrent) {
                                         Text(
                                             text = "+$index",
                                             color = colors.textSecondary.copy(alpha = 0.65f),

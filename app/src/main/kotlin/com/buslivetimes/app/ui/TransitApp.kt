@@ -65,6 +65,7 @@ fun TransitApp(
     onOpenSavedStopOnMap: (RouteStop) -> Unit = {},
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
+    onToggleShowSmsShortcut: () -> Unit = {},
     onToggleRouteFilter: (String) -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
@@ -93,6 +94,21 @@ fun TransitApp(
         label = "detailTransition"
     ) { activeDetail ->
         if (activeDetail != null) {
+            val nextSameRoute = uiState.arrivals
+                .filter {
+                    it.stopId == activeDetail.stopId &&
+                        it.routeNumber.equals(activeDetail.routeNumber, ignoreCase = true) &&
+                        it.id != activeDetail.id &&
+                        it.etaSeconds > activeDetail.etaSeconds
+                }
+                .minByOrNull { it.etaSeconds }
+            val headwayGapMinutes = nextSameRoute?.let {
+                ((it.etaSeconds - activeDetail.etaSeconds) / 60).coerceAtLeast(0)
+            }
+            val matchingBustimes = uiState.trackedBustimesGps?.takeIf { gps ->
+                activeDetail.vehicleId.isNotBlank() &&
+                    gps.vehicleName.equals(activeDetail.vehicleId, ignoreCase = true)
+            }
             BusDetailScreen(
                 arrival = activeDetail,
                 isSaved = activeDetail.id in uiState.savedIds,
@@ -100,6 +116,8 @@ fun TransitApp(
                 isDarkMode = uiState.isDarkMode,
                 isRefreshing = uiState.isRefreshingArrivals,
                 lastUpdatedSecondsAgo = uiState.lastUpdatedSecondsAgo,
+                bustimesVehicle = matchingBustimes,
+                nextBusGapMinutes = headwayGapMinutes,
                 onToggleDarkMode = onToggleDarkMode,
                 onToggleSave = { onToggleSave(activeDetail.id) },
                 onToggleTrack = { onToggleTrack(activeDetail.id) },
@@ -168,6 +186,7 @@ fun TransitApp(
                             onSelectThemeMode = onSelectThemeMode,
                             onToggleShowLiveBuses = onToggleShowLiveBuses,
                             onToggleShowTrainStations = onToggleShowTrainStations,
+                            onToggleShowSmsShortcut = onToggleShowSmsShortcut,
                             onSaveNationalRailToken = onSaveNationalRailToken,
                             onSaveBodsApiKey = onSaveBodsApiKey
                         )

@@ -147,20 +147,145 @@ object TflTransitClient {
         fetchRouteSequence(lineId, "inbound")?.polyline.orEmpty()
 
     /**
-     * Finds the route sequence direction containing [stopId] and returns the stop itself
-     * followed by every subsequent stop along the route to the terminus.
+     * Searches ALL branches in TfL's Route/Sequence (important for branching rail lines
+     * like the Elizabeth line, Northern line, District line, etc.) to find the branch
+     * actually containing [stopId], then returns [stopId] followed by every stop to the terminus.
      */
-    suspend fun fetchUpcomingStopsAfter(lineId: String, stopId: String): List<OrderedRouteStop> =
+    suspend fun fetchUpcomingStopsAfter(
+        lineId: String,
+        stopId: String,
+        preferredDirection: String? = null,
+        stopNameHint: String? = null,
+        destinationHint: String? = null
+    ): List<OrderedRouteStop> =
         withContext(Dispatchers.IO) {
-            for (dir in listOf("inbound", "outbound")) {
-                val seq = fetchRouteSequence(lineId, dir) ?: continue
-                val idx = seq.orderedStops.indexOfFirst { it.naptanId == stopId }
-                if (idx >= 0) {
-                    return@withContext seq.orderedStops.subList(idx, seq.orderedStops.size)
+            val cleanLine = lineId.lowercase().trim()
+            val cleanHint = stopNameHint
+                ?.substringBefore("(")
+                ?.trim()
+                ?.removeSuffix("Rail Station")
+                ?.removeSuffix("Underground Station")
+                ?.trim()
+                .orEmpty()
+            val cleanDest = destinationHint
+                ?.substringBefore("(")
+                ?.trim()
+                ?.removeSuffix("Rail Station")
+                ?.removeSuffix("Underground Station")
+                ?.trim()
+                .orEmpty()
+            val directions = when (preferredDirection?.lowercase()) {
+                "outbound" -> listOf("outbound", "inbound")
+                else -> listOf("inbound", "outbound")
+            }
+
+            fun cleanStopName(raw: String): String =
+                raw.substringBefore("(")
+                    .trim()
+                    .removeSuffix("Rail Station")
+                    .removeSuffix("Underground Station")
+                    .trim()
+
+            for (dir in directions) {
+                val urlStr = "https://api.tfl.gov.uk/Line/$cleanLine/Route/Sequence/$dir"
+                val branches = runCatching {
+                    val body = httpGet(urlStr)
+                    val root = JSONObject(body)
+                    val sequences = root.optJSONArray("stopPointSequences") ?: return@runCatching emptyList()
+                    buildList {
+                        for (b in 0 until sequences.length()) {
+                            val seq = sequences.optJSONObject(b) ?: continue
+                            val spArr = seq.optJSONArray("stopPoint") ?: continue
+                            val stops = buildList {
+                                for (i in 0 until spArr.length()) {
+                                    val sp = spArr.optJSONObject(i) ?: continue
+                                    val id = sp.optString("id").takeIf { it.isNotBlank() } ?: continue
+                                    val parentId = sp.optString("topMostParentId")
+                                    val name = sp.optString("name").ifBlank { "Stop" }
+                                    val lat = sp.optDouble("lat", Double.NaN)
+                                    val lon = sp.optDouble("lon", Double.NaN)
+                                    add(
+                                        Triple(
+                                            OrderedRouteStop(id, name, if (lat.isNaN()) 0.0 else lat, if (lon.isNaN()) 0.0 else lon),
+                                            parentId,
+                                            cleanStopName(name)
+                                        )
+                                    )
+                                }
+                            }
+                            if (stops.isNotEmpty()) add(stops)
+                        }
+                    }
+                }.getOrDefault(emptyList())
+
+                var bestSlice: MutableList<OrderedRouteStop>? = null
+                for (branch in branches) {
+                    val idxExact = branch.indexOfFirst {
+                        it.first.naptanId == stopId || (it.second.isNotBlank() && it.second == stopId)
+                    }
+                    val idxByName = if (idxExact < 0 && cleanHint.isNotBlank()) {
+                        branch.indexOfFirst { it.third.equals(cleanHint, ignoreCase = true) }
+                    } else -1
+                    val idx = if (idxExact >= 0) idxExact else idxByName
+                    if (idx >= 0) {
+                        val slice = branch.subList(idx, branch.size).map { it.first }
+                        if (bestSlice == null || slice.size > bestSlice.size) {
+                            bestSlice = slice.toMutableList()
+                        }
+                    }
+                }
+
+                if (bestSlice != null && bestSlice.size >= 2) {
+                    // Chain connecting branches (e.g. Elizabeth line Abbey Wood -> Whitechapel -> Reading/Heathrow)
+                    val seenNames = bestSlice.map { cleanStopName(it.name).lowercase() }.toMutableSet()
+                    repeat(3) {
+                        val currentLast = bestSlice.last()
+                        val lastCleanName = cleanStopName(currentLast.name)
+                        if (cleanDest.isNotBlank() && lastCleanName.equals(cleanDest, ignoreCase = true)) {
+                            return@withContext bestSlice
+                        }
+
+                        // Find branches continuing after currentLast
+                        var bestNext: List<OrderedRouteStop>? = null
+                        var bestHasDest = false
+                        for (branch in branches) {
+                            val jIdx = branch.indexOfFirst {
+                                it.first.naptanId == currentLast.naptanId ||
+                                    it.third.equals(lastCleanName, ignoreCase = true)
+                            }
+                            if (jIdx >= 0 && jIdx < branch.lastIndex) {
+                                val cont = branch.subList(jIdx + 1, branch.size)
+                                    .filter { cleanStopName(it.first.name).lowercase() !in seenNames }
+                                if (cont.isEmpty()) continue
+                                val hasDest = cleanDest.isNotBlank() &&
+                                    cont.any { it.third.equals(cleanDest, ignoreCase = true) }
+                                if (bestNext == null ||
+                                    (hasDest && !bestHasDest) ||
+                                    (hasDest == bestHasDest && cont.size > bestNext.size)
+                                ) {
+                                    bestHasDest = hasDest
+                                    val trimmedCont = if (hasDest) {
+                                        val destIdx = cont.indexOfFirst { it.third.equals(cleanDest, ignoreCase = true) }
+                                        cont.subList(0, destIdx + 1).map { it.first }
+                                    } else {
+                                        cont.map { it.first }
+                                    }
+                                    bestNext = trimmedCont
+                                }
+                            }
+                        }
+
+                        if (bestNext.isNullOrEmpty()) return@withContext bestSlice
+                        bestNext.forEach { stop ->
+                            seenNames.add(cleanStopName(stop.name).lowercase())
+                            bestSlice.add(stop)
+                        }
+                    }
+                    return@withContext bestSlice
                 }
             }
-            // Fallback: return inbound stop list if exact naptanId wasn't matched
-            fetchRouteSequence(lineId, "inbound")?.orderedStops.orEmpty()
+
+            emptyList()
         }
 
     /**
@@ -390,8 +515,15 @@ object TflTransitClient {
                 val id = obj.optString("id").takeIf { it.isNotBlank() } ?: "${stop.id}_$i"
                 val lineName = obj.optString("lineName").takeIf { it.isNotBlank() } ?: "?"
                 val lineId = obj.optString("lineId").ifBlank { lineName }
-                val destName = obj.optString("destinationName").ifBlank {
+                val rawDestName = obj.optString("destinationName").ifBlank {
                     obj.optString("towards").ifBlank { "In service" }
+                }
+                val cleanStopShort = stop.name.substringBefore("(").trim().removeSuffix("Rail Station").trim()
+                val cleanDestShort = rawDestName.substringBefore("(").trim().removeSuffix("Rail Station").trim()
+                val destName = if (cleanDestShort.equals(cleanStopShort, ignoreCase = true) && cleanStopShort.isNotBlank()) {
+                    "$rawDestName (Terminates)"
+                } else {
+                    rawDestName
                 }
                 val timeToStation = obj.optInt("timeToStation", 120).coerceAtLeast(0)
                 val vehicleId = obj.optString("vehicleId").ifBlank { "" }
@@ -406,16 +538,28 @@ object TflTransitClient {
                 }
                 val isNight = lineName.startsWith("N", ignoreCase = true)
 
+                val isTrainArrival = stop.isTrainStation ||
+                    obj.optString("modeName").lowercase() in setOf(
+                        "tube", "elizabeth-line", "overground", "dlr", "national-rail", "tram"
+                    )
+                val platformName = obj.optString("platformName").trim()
+                val displayRouteName = when {
+                    isTrainArrival && platformName.isNotBlank() -> platformName
+                    isTrainArrival -> "$lineName service"
+                    vehicleId.isNotBlank() -> "Bus $vehicleId"
+                    else -> "Route $lineName"
+                }
+
                 results.add(
                     BusArrival(
                         id = id,
                         routeId = lineId,
                         routeNumber = lineName,
-                        routeName = if (vehicleId.isNotBlank()) "Bus $vehicleId" else "Route $lineName",
+                        routeName = displayRouteName,
                         destination = destName,
                         stopId = stop.id,
                         stopName = stop.name,
-                        bay = stop.bay,
+                        bay = if (isTrainArrival && platformName.isNotBlank()) platformName else stop.bay,
                         etaSeconds = timeToStation,
                         totalJourneySeconds = (timeToStation + 480).coerceAtLeast(600),
                         status = BusStatus.ON_TIME,
@@ -428,15 +572,29 @@ object TflTransitClient {
                         stopsAway = ((timeToStation / 150) + 1).coerceIn(1, 8),
                         routeColor = color,
                         darkBadgeBg = if (isNight) Color(0xFF332912) else Color(0xFF103329),
-                        stopSequence = listOf("Approaching", stop.name.take(12), destName.take(12)),
+                        stopSequence = listOf(
+                            "Approaching",
+                            stop.name.substringBefore("(").trim().removeSuffix("Rail Station").trim(),
+                            destName.substringBefore("(").trim().removeSuffix("Rail Station").trim()
+                        ),
                         activeStopIndex = if (timeToStation < 180) 1 else 0,
                         vehicleId = vehicleId,
-                        direction = direction
+                        direction = direction,
+                        isTrain = isTrainArrival
                     )
                 )
             }
 
-            results.sortedBy { it.etaSeconds }
+            val sorted = results.sortedBy { it.etaSeconds }
+            // At terminus stations (e.g. Abbey Wood), TfL alternates between terminating trains
+            // ("Abbey Wood") and departing trains ("Hayes & Harlington", "Reading"). Prefer
+            // departing trains whenever they exist so the board shows where you can actually go.
+            val departingOnly = if (stop.isTrainStation) {
+                sorted.filterNot { it.destination.endsWith("(Terminates)") }
+            } else {
+                sorted
+            }
+            if (departingOnly.isNotEmpty()) departingOnly else sorted
         }.onFailure { err ->
             Log.e(TAG, "fetchLiveArrivals failed for ${stop.id}", err)
         }
@@ -562,6 +720,9 @@ object TflTransitClient {
         }
     }
 
+    private fun encodePathSegment(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
     /**
      * Searches any London stop, street, or station using TfL StopPoint/Search.
      */
@@ -569,44 +730,115 @@ object TflTransitClient {
         runCatching {
             val trimmed = query.trim()
             if (trimmed.length < 2) return@runCatching emptyList()
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val encoded = encodePathSegment(trimmed)
             val urlStr = "https://api.tfl.gov.uk/StopPoint/Search/$encoded?modes=bus,tube,elizabeth-line,overground,dlr,national-rail&maxResults=8"
             val body = httpGet(urlStr)
             val root = JSONObject(body)
-            val matches = root.optJSONArray("matches") ?: return@runCatching emptyList()
-            buildList {
-                for (i in 0 until matches.length()) {
-                    val m = matches.optJSONObject(i) ?: continue
-                    val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
-                    val lat = m.optDouble("lat", Double.NaN)
-                    val lon = m.optDouble("lon", Double.NaN)
-                    if (lat.isNaN() || lon.isNaN()) continue
-                    val modesArr = m.optJSONArray("modes")
-                    val modes = buildList {
-                        if (modesArr != null) {
-                            for (j in 0 until modesArr.length()) {
-                                add(modesArr.optString(j))
+            val matches = root.optJSONArray("matches")
+            val tflMatches = buildList {
+                if (matches != null) {
+                    for (i in 0 until matches.length()) {
+                        val m = matches.optJSONObject(i) ?: continue
+                        val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
+                        val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
+                        val lat = m.optDouble("lat", Double.NaN)
+                        val lon = m.optDouble("lon", Double.NaN)
+                        if (lat.isNaN() || lon.isNaN()) continue
+                        val modesArr = m.optJSONArray("modes")
+                        val modes = buildList {
+                            if (modesArr != null) {
+                                for (j in 0 until modesArr.length()) {
+                                    add(modesArr.optString(j))
+                                }
                             }
                         }
+                        add(StopSearchSuggestion(id, name, modes, lat, lon))
                     }
-                    add(StopSearchSuggestion(id, name, modes, lat, lon))
                 }
             }
+
+            // Fallback / supplement with OpenStreetMap Nominatim for places, landmarks & postcodes (e.g. London Aquarium)
+            val placeMatches = if (tflMatches.size < 4) {
+                searchPlacesNominatim(trimmed)
+            } else {
+                emptyList()
+            }
+
+            (tflMatches + placeMatches)
+                .distinctBy { it.name.lowercase() }
+                .take(8)
         }.onFailure { err ->
             Log.e(TAG, "searchStopPoints failed", err)
         }
     }
 
+    private fun searchPlacesNominatim(query: String): List<StopSearchSuggestion> {
+        return runCatching {
+            val encoded = encodePathSegment(query)
+            val urlStr = "https://nominatim.openstreetmap.org/search?format=json&countrycodes=gb&limit=5&q=$encoded"
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/1.7 (personal app)")
+            }
+            try {
+                if (conn.responseCode !in 200..299) return emptyList()
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(body)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                        val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                        val display = obj.optString("display_name")
+                            .split(",")
+                            .take(2)
+                            .joinToString(", ") { it.trim() }
+                            .takeIf { it.isNotBlank() } ?: continue
+                        add(
+                            StopSearchSuggestion(
+                                id = "place_${obj.optString("place_id")}",
+                                name = display,
+                                modes = listOf("place"),
+                                latitude = lat,
+                                longitude = lon
+                            )
+                        )
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(emptyList())
+    }
+
     /**
      * Plans real TfL journeys between two coordinates ("lat,lon") or StopPoint IDs.
      */
-    suspend fun fetchJourneys(fromParam: String, toParam: String): Result<List<PlannedJourney>> =
+    suspend fun fetchJourneys(
+        fromParam: String,
+        toParam: String,
+        stepFreeOnly: Boolean = false,
+        timeIs: String? = null,
+        timeHHmm: String? = null,
+        modeOverride: String? = null
+    ): Result<List<PlannedJourney>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val encFrom = URLEncoder.encode(fromParam, "UTF-8")
-                val encTo = URLEncoder.encode(toParam, "UTF-8")
-                val urlStr = "https://api.tfl.gov.uk/Journey/JourneyResults/$encFrom/to/$encTo"
+                val encFrom = encodePathSegment(fromParam)
+                val encTo = encodePathSegment(toParam)
+                val queryParams = buildList {
+                    if (stepFreeOnly) add("accessibilityPreference=stepFreeToVehicle")
+                    if (!modeOverride.isNullOrBlank()) add("mode=${URLEncoder.encode(modeOverride, "UTF-8")}")
+                    if (!timeIs.isNullOrBlank() && !timeHHmm.isNullOrBlank()) {
+                        add("timeIs=${URLEncoder.encode(timeIs, "UTF-8")}")
+                        add("time=${URLEncoder.encode(timeHHmm, "UTF-8")}")
+                    }
+                }
+                val qs = if (queryParams.isEmpty()) "" else "?${queryParams.joinToString("&")}"
+                val urlStr = "https://api.tfl.gov.uk/Journey/JourneyResults/$encFrom/to/$encTo$qs"
                 val body = httpGet(urlStr)
                 val root = JSONObject(body)
                 val journeysArr = root.optJSONArray("journeys") ?: return@runCatching emptyList()
@@ -619,6 +851,8 @@ object TflTransitClient {
                         val arrRaw = j.optString("arrivalDateTime")
                         val startTime = startRaw.substringAfter("T").take(5)
                         val arrivalTime = arrRaw.substringAfter("T").take(5)
+                        val farePence = j.optJSONObject("fare")?.optInt("totalCost", -1) ?: -1
+                        val farePounds = if (farePence > 0) farePence / 100.0 else null
 
                         val legsArr = j.optJSONArray("legs")
                         val legs = buildList {
@@ -630,19 +864,105 @@ object TflTransitClient {
                                     val lineName = routeOptions?.optJSONObject(0)?.optString("name").orEmpty()
                                     val instruction = l.optJSONObject("instruction")?.optString("summary").orEmpty()
                                     val legDur = l.optInt("duration", 0)
-                                    val depName = l.optJSONObject("departurePoint")?.optString("commonName").orEmpty()
-                                    val arrName = l.optJSONObject("arrivalPoint")?.optString("commonName").orEmpty()
-                                    add(JourneyLeg(mode, lineName, instruction, legDur, depName, arrName))
+                                    val depObj = l.optJSONObject("departurePoint")
+                                    val arrObj = l.optJSONObject("arrivalPoint")
+                                    val depName = depObj?.optString("commonName").orEmpty()
+                                    val arrName = arrObj?.optString("commonName").orEmpty()
+                                    val depLetter = depObj?.optString("stopLetter").orEmpty()
+                                        .ifBlank { depObj?.optString("platformName").orEmpty().take(3) }
+                                    val arrLetter = arrObj?.optString("stopLetter").orEmpty()
+                                        .ifBlank { arrObj?.optString("platformName").orEmpty().take(3) }
+                                    val legDepTime = l.optString("departureTime").substringAfter("T", "").take(5)
+                                    val legArrTime = l.optString("arrivalTime").substringAfter("T", "").take(5)
+                                    val pathStopsArr = l.optJSONObject("path")?.optJSONArray("stopPoints")
+                                    val intermediateStops = buildList {
+                                        if (pathStopsArr != null) {
+                                            for (s in 0 until pathStopsArr.length()) {
+                                                val sName = pathStopsArr.optJSONObject(s)?.optString("name").orEmpty()
+                                                if (sName.isNotBlank() && sName != depName && sName != arrName) {
+                                                    add(sName)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    add(
+                                        JourneyLeg(
+                                            modeName = mode,
+                                            lineName = lineName,
+                                            instruction = instruction,
+                                            durationMinutes = legDur,
+                                            departureName = depName,
+                                            arrivalName = arrName,
+                                            departureTime = legDepTime,
+                                            arrivalTime = legArrTime,
+                                            departureStopLetter = depLetter,
+                                            arrivalStopLetter = arrLetter,
+                                            intermediateStops = intermediateStops
+                                        )
+                                    )
                                 }
                             }
                         }
-                        add(PlannedJourney(duration, startTime, arrivalTime, legs))
+                        val firstTransitStop = legs.firstOrNull { !it.modeName.equals("walking", ignoreCase = true) }
+                            ?.departureName
+                            .orEmpty()
+                        add(
+                            PlannedJourney(
+                                durationMinutes = duration,
+                                startTime = startTime,
+                                arrivalTime = arrivalTime,
+                                legs = legs,
+                                farePounds = farePounds,
+                                firstDepartureStop = firstTransitStop
+                            )
+                        )
                     }
                 }
             }.onFailure { err ->
                 Log.e(TAG, "fetchJourneys failed", err)
             }
         }
+
+    /**
+     * Fetches a Citymapper-style grouped journey comparison in parallel:
+     * Suggested (all modes), Bus Only, Tube/Rail, Step-free, plus Walk & Cycle times.
+     */
+    suspend fun fetchGroupedJourneys(
+        fromParam: String,
+        toParam: String,
+        stepFreeOnly: Boolean = false,
+        timeIs: String? = null,
+        timeHHmm: String? = null
+    ): Result<GroupedJourneyPlan> = withContext(Dispatchers.IO) {
+        runCatching {
+            val suggestedRes = fetchJourneys(fromParam, toParam, stepFreeOnly, timeIs, timeHHmm)
+            val busOnlyRes = fetchJourneys(fromParam, toParam, stepFreeOnly, timeIs, timeHHmm, modeOverride = "bus")
+            val railRes = fetchJourneys(
+                fromParam,
+                toParam,
+                stepFreeOnly,
+                timeIs,
+                timeHHmm,
+                modeOverride = "tube,overground,dlr,elizabeth-line,national-rail"
+            )
+            val stepFreeRes = if (stepFreeOnly) {
+                suggestedRes
+            } else {
+                fetchJourneys(fromParam, toParam, stepFreeOnly = true, timeIs = timeIs, timeHHmm = timeHHmm)
+            }
+            val walkRes = fetchJourneys(fromParam, toParam, modeOverride = "walking")
+            val cycleRes = fetchJourneys(fromParam, toParam, modeOverride = "cycle")
+
+            GroupedJourneyPlan(
+                suggested = suggestedRes.getOrDefault(emptyList()),
+                busOnly = busOnlyRes.getOrDefault(emptyList()),
+                railOnly = railRes.getOrDefault(emptyList()),
+                stepFree = stepFreeRes.getOrDefault(emptyList()),
+                walkMinutes = walkRes.getOrDefault(emptyList()).firstOrNull()?.durationMinutes,
+                cycleMinutes = cycleRes.getOrDefault(emptyList()).firstOrNull()?.durationMinutes
+            )
+        }
+    }
 
     private fun compassPointToDegrees(compass: String): Float? = when (compass.trim().uppercase()) {
         "N" -> 0f

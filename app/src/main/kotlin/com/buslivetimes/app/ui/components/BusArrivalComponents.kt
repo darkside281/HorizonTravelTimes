@@ -194,17 +194,18 @@ fun MapArrivalCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = TransitIcons.Bus,
+                                    imageVector = if (arrival.isTrain) TransitIcons.ClockBoard else TransitIcons.Bus,
                                     contentDescription = arrival.routeName,
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = if (arrival.vehicleId.isNotBlank()) {
-                                        arrival.vehicleId
-                                    } else {
-                                        arrival.routeName
+                                    text = when {
+                                        arrival.isTrain && arrival.bay.isNotBlank() -> arrival.bay
+                                        arrival.isTrain -> arrival.routeName
+                                        arrival.vehicleId.isNotBlank() -> arrival.vehicleId
+                                        else -> arrival.routeName
                                     },
                                     color = colors.textSecondary,
                                     fontSize = 10.sp

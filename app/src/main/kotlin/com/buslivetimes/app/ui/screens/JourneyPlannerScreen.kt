@@ -1,5 +1,6 @@
 package com.buslivetimes.app.ui.screens
 
+import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buslivetimes.app.data.AppPreferences
+import com.buslivetimes.app.data.GroupedJourneyPlan
 import com.buslivetimes.app.data.PlannedJourney
 import com.buslivetimes.app.data.SavedTrip
 import com.buslivetimes.app.data.StopSearchSuggestion
@@ -55,6 +57,8 @@ import com.buslivetimes.app.ui.main.TransitUiState
 import com.buslivetimes.app.ui.theme.TransitTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.Locale
 
 @Composable
 fun JourneyPlannerScreen(
@@ -77,9 +81,16 @@ fun JourneyPlannerScreen(
     var savedTrips by remember { mutableStateOf(AppPreferences.loadSavedTrips(context)) }
     var recentTrips by remember { mutableStateOf(AppPreferences.loadRecentTrips(context)) }
 
+    var stepFreeOnly by remember { mutableStateOf(false) }
+    var timeMode by remember { mutableStateOf("now") } // "now", "Departing", "Arriving"
+    var selectedHour by remember { mutableStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
+    var selectedMinute by remember { mutableStateOf(Calendar.getInstance().get(Calendar.MINUTE)) }
+
     var isSearching by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var journeys by remember { mutableStateOf<List<PlannedJourney>>(emptyList()) }
+    var groupedPlan by remember { mutableStateOf<GroupedJourneyPlan?>(null) }
+    var expandedJourneyKey by remember { mutableStateOf<String?>(null) }
+    var selectedJourneyDetail by remember { mutableStateOf<PlannedJourney?>(null) }
 
     // Debounced TfL autocomplete for "From"
     LaunchedEffect(fromQuery, useGpsFrom) {
@@ -99,6 +110,18 @@ fun JourneyPlannerScreen(
         }
         delay(280L)
         toSuggestions = TflTransitClient.searchStopPoints(toQuery).getOrDefault(emptyList())
+    }
+
+    val detail = selectedJourneyDetail
+    if (detail != null) {
+        JourneyDetailScreen(
+            fromLabel = if (useGpsFrom) "Current GPS location" else (selectedFrom?.name ?: fromQuery.trim()),
+            toLabel = selectedTo?.name ?: toQuery.trim(),
+            journey = detail,
+            onBack = { selectedJourneyDetail = null },
+            modifier = modifier
+        )
+        return
     }
 
     fun buildCurrentTrip(): SavedTrip? {
@@ -166,10 +189,20 @@ fun JourneyPlannerScreen(
             errorMessage = null
             fromSuggestions = emptyList()
             toSuggestions = emptyList()
-            val res = TflTransitClient.fetchJourneys(fromParam, toParam)
-            res.onSuccess { list ->
-                journeys = list
-                if (list.isEmpty()) {
+            val timeIsParam = if (timeMode == "now") null else timeMode
+            val timeHHmmParam = if (timeMode == "now") null else String.format(Locale.UK, "%02d%02d", selectedHour, selectedMinute)
+            val res = TflTransitClient.fetchGroupedJourneys(
+                fromParam = fromParam,
+                toParam = toParam,
+                stepFreeOnly = stepFreeOnly,
+                timeIs = timeIsParam,
+                timeHHmm = timeHHmmParam
+            )
+            res.onSuccess { plan ->
+                groupedPlan = plan
+                expandedJourneyKey = null
+                val hasAny = plan.suggested.isNotEmpty() || plan.busOnly.isNotEmpty() || plan.railOnly.isNotEmpty()
+                if (!hasAny) {
                     errorMessage = "No TfL journeys found for that route."
                 } else if (tripToRecord != null) {
                     val updatedRecents = (listOf(tripToRecord) + recentTrips.filterNot { it.id == tripToRecord.id }).take(6)
@@ -396,7 +429,7 @@ fun JourneyPlannerScreen(
                         toQuery = it
                         selectedTo = null
                     },
-                    placeholder = { Text("Where to? (e.g. Bexleyheath, Abbey Wood…)", fontSize = 13.sp) },
+                    placeholder = { Text("Where to?", fontSize = 13.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -410,6 +443,96 @@ fun JourneyPlannerScreen(
                             toSuggestions = emptyList()
                         }
                     )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                // Step-free & Depart-at / Arrive-by filter chips
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { stepFreeOnly = !stepFreeOnly },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (stepFreeOnly) colors.chipSelectedBg else colors.cardElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (stepFreeOnly) colors.chipSelectedBorder else colors.cardBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = TransitIcons.Wheelchair,
+                                    contentDescription = "Step-free only",
+                                    tint = if (stepFreeOnly) colors.chipSelectedText else colors.textSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Step-free",
+                                    color = if (stepFreeOnly) colors.chipSelectedText else colors.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        val timeText = String.format(Locale.UK, "%02d:%02d", selectedHour, selectedMinute)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                "now" to "Leave now",
+                                "Departing" to if (timeMode == "Departing") "Depart $timeText" else "Depart at…",
+                                "Arriving" to if (timeMode == "Arriving") "Arrive $timeText" else "Arrive by…"
+                            ).forEach { (modeKey, label) ->
+                                val active = timeMode == modeKey
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            if (modeKey == "now") {
+                                                timeMode = "now"
+                                            } else {
+                                                TimePickerDialog(
+                                                    context,
+                                                    { _, h, m ->
+                                                        selectedHour = h
+                                                        selectedMinute = m
+                                                        timeMode = modeKey
+                                                    },
+                                                    selectedHour,
+                                                    selectedMinute,
+                                                    true
+                                                ).show()
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) colors.chipSelectedBg else colors.cardElevated,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (active) colors.chipSelectedBorder else colors.cardBorder
+                                    )
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (active) colors.chipSelectedText else colors.textSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -560,101 +683,264 @@ fun JourneyPlannerScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        val activePlan = groupedPlan
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(journeys) { journey ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.cardSurface,
-                    border = BorderStroke(1.dp, colors.cardBorder)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
+            if (activePlan != null) {
+                // Walk / Cycle summary bar (Citymapper-style)
+                if (activePlan.walkMinutes != null || activePlan.cycleMinutes != null) {
+                    item {
+                        Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.cardSurface,
+                            border = BorderStroke(1.dp, colors.cardBorder)
                         ) {
-                            Text(
-                                text = "${journey.durationMinutes} min",
-                                color = colors.livePositive,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${journey.startTime} → ${journey.arrivalTime}",
-                                color = colors.textSecondary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Mode / route badges strip
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(journey.legs) { leg ->
-                                val bg = when (leg.modeName.lowercase()) {
-                                    "bus" -> if (colors.isDark) Color(0xFF3F1D24) else Color(0xFFFEE2E2)
-                                    "walking" -> colors.cardElevated
-                                    else -> colors.chipSelectedBg
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                activePlan.walkMinutes?.let { wm ->
+                                    QuickModeMetric(
+                                        label = "Walk",
+                                        value = "$wm min",
+                                        sub = "~${(wm * 4.2).toInt()} kcal",
+                                        accent = colors.livePositive,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
-                                val fg = when (leg.modeName.lowercase()) {
-                                    "bus" -> if (colors.isDark) Color(0xFFF87171) else Color(0xFFB91C1C)
-                                    "walking" -> colors.textSecondary
-                                    else -> colors.chipSelectedText
+                                if (activePlan.walkMinutes != null && activePlan.cycleMinutes != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(28.dp)
+                                            .background(colors.cardBorder)
+                                    )
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(bg)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = if (leg.lineName.isNotBlank()) {
-                                            "${leg.lineName} (${leg.durationMinutes}m)"
-                                        } else {
-                                            "${leg.modeName.replaceFirstChar { it.uppercase() }} ${leg.durationMinutes}m"
-                                        },
-                                        color = fg,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                                activePlan.cycleMinutes?.let { cm ->
+                                    QuickModeMetric(
+                                        label = "Cycle",
+                                        value = "$cm min",
+                                        sub = "~${(cm * 6.5).toInt()} kcal",
+                                        accent = Color(0xFF38BDF8),
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                         }
+                    }
+                }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                        Spacer(modifier = Modifier.height(8.dp))
+                // Grouped Citymapper-style sections
+                val sections = listOf(
+                    "Suggested" to activePlan.suggested,
+                    "Bus Only" to activePlan.busOnly,
+                    "More Tube / Rail" to activePlan.railOnly,
+                    "Wheelchair Accessible" to activePlan.stepFree
+                ).filter { it.second.isNotEmpty() }
 
-                        journey.legs.forEach { leg ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Text(
-                                    text = "${leg.durationMinutes}m",
-                                    color = colors.textSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.width(34.dp)
-                                )
-                                Text(
-                                    text = leg.instruction.ifBlank { "${leg.departureName} → ${leg.arrivalName}" },
-                                    color = colors.textPrimary,
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                sections.forEach { (sectionTitle, list) ->
+                    item(key = "hdr_$sectionTitle") {
+                        Text(
+                            text = sectionTitle.uppercase(),
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.9.sp,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(
+                        items = list,
+                        key = { "${sectionTitle}_${it.startTime}_${it.durationMinutes}_${it.legs.size}_${it.farePounds}" }
+                    ) { journey ->
+                        val cardKey = "${sectionTitle}_${journey.startTime}_${journey.durationMinutes}_${journey.legs.size}_${journey.farePounds}"
+                        val isExpanded = expandedJourneyKey == cardKey
+                        GroupedJourneyCard(
+                            journey = journey,
+                            expanded = false,
+                            onClick = { selectedJourneyDetail = journey }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickModeMetric(
+    label: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val colors = TransitTheme.colors
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = label,
+            color = colors.textSecondary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = value,
+            color = colors.textPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = sub,
+            color = accent,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun GroupedJourneyCard(
+    journey: PlannedJourney,
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = TransitTheme.colors
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, if (expanded) colors.livePositive else colors.cardBorder)
+    ) {
+        Column(modifier = Modifier.padding(13.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Visual leg badges
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(journey.legs) { leg ->
+                        val mode = leg.modeName.lowercase()
+                        val bg = when {
+                            mode == "bus" -> if (colors.isDark) Color(0xFF421C22) else Color(0xFFFEE2E2)
+                            mode == "walking" -> colors.cardElevated
+                            mode.contains("national-rail") || mode.contains("rail") -> Color(0x2838BDF8)
+                            mode.contains("tube") || mode.contains("elizabeth") || mode.contains("overground") -> Color(0x286366F1)
+                            else -> colors.chipSelectedBg
                         }
+                        val fg = when {
+                            mode == "bus" -> if (colors.isDark) Color(0xFFF87171) else Color(0xFFB91C1C)
+                            mode == "walking" -> colors.textSecondary
+                            mode.contains("national-rail") || mode.contains("rail") -> Color(0xFF38BDF8)
+                            mode.contains("tube") || mode.contains("elizabeth") || mode.contains("overground") -> Color(0xFF818CF8)
+                            else -> colors.chipSelectedText
+                        }
+                        val badgeLabel = when {
+                            mode == "walking" -> "Walk"
+                            leg.lineName.isNotBlank() -> leg.lineName.take(10)
+                            else -> leg.modeName.replaceFirstChar { it.uppercase() }.take(8)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(bg)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                color = fg,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                // Real TfL Fare + Duration
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    journey.farePounds?.let { fare ->
+                        Text(
+                            text = String.format(Locale.UK, "£%.2f", fare),
+                            color = colors.livePositive,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "${journey.durationMinutes} min",
+                        color = colors.textPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val subLine = buildString {
+                append("${journey.startTime} → ${journey.arrivalTime}")
+                if (journey.firstDepartureStop.isNotBlank()) {
+                    append(" • from ${journey.firstDepartureStop}")
+                }
+                if (!expanded) append(" • Tap for steps")
+            }
+            Text(
+                text = subLine,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (expanded) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
+                Spacer(modifier = Modifier.height(8.dp))
+                journey.legs.forEach { leg ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "${leg.durationMinutes}m",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(34.dp)
+                        )
+                        Text(
+                            text = leg.instruction.ifBlank { "${leg.departureName} → ${leg.arrivalName}" },
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }

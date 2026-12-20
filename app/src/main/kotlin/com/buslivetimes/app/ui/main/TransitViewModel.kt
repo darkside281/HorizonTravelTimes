@@ -40,6 +40,7 @@ data class TransitUiState(
     val isDarkMode: Boolean = true,
     val showLiveBusesOnMap: Boolean = true,
     val showTrainStations: Boolean = true,
+    val showSmsShortcut: Boolean = true,
     val nationalRailToken: String = "",
     val bodsApiKey: String = "",
     val selectedTab: MainTab = MainTab.MAP,
@@ -497,6 +498,16 @@ class TransitViewModel : ViewModel() {
         return next
     }
 
+    fun setShowSmsShortcut(enabled: Boolean) {
+        _uiState.update { it.copy(showSmsShortcut = enabled) }
+    }
+
+    fun toggleShowSmsShortcut(): Boolean {
+        val next = !_uiState.value.showSmsShortcut
+        setShowSmsShortcut(next)
+        return next
+    }
+
     fun toggleShowLiveBusesOnMap(): Boolean {
         val next = !_uiState.value.showLiveBusesOnMap
         setShowLiveBusesOnMap(next)
@@ -661,7 +672,7 @@ class TransitViewModel : ViewModel() {
         val bus = _uiState.value.arrivals.firstOrNull { it.id == arrivalId } ?: return
         val stop = _uiState.value.stops.firstOrNull { it.id == bus.stopId }
             ?: _uiState.value.savedStops.firstOrNull { it.id == bus.stopId }
-        if (stop != null && !stop.id.startsWith("osm_")) {
+        if (stop != null && !stop.id.startsWith("osm_") && _uiState.value.lastUpdatedSecondsAgo >= 15) {
             refreshArrivalsForStop(stop)
         }
         if (bus.vehicleId.isNotBlank()) {
@@ -843,11 +854,20 @@ class TransitViewModel : ViewModel() {
 
             result.onSuccess { freshArrivals ->
                 _uiState.update { state ->
-                    val merged = if (replaceAll) {
+                    val existingForStop = state.arrivals.filter { it.stopId == stop.id }
+                    val existingHasDeparting = existingForStop.any { !it.destination.endsWith("(Terminates)") }
+                    val freshAllTerminating = freshArrivals.isNotEmpty() &&
+                        freshArrivals.all { it.destination.endsWith("(Terminates)") }
+                    val chosenForStop = if (stop.isTrainStation && existingHasDeparting && freshAllTerminating) {
+                        existingForStop
+                    } else {
                         freshArrivals
+                    }
+                    val merged = if (replaceAll) {
+                        chosenForStop
                     } else {
                         val others = state.arrivals.filter { it.stopId != stop.id && !it.id.startsWith("a") }
-                        (others + freshArrivals).sortedBy { it.etaSeconds }
+                        (others + chosenForStop).sortedBy { it.etaSeconds }
                     }
                     state.copy(
                         arrivals = merged,
