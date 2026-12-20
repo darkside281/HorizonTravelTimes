@@ -33,6 +33,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -160,6 +162,9 @@ fun MapArrivalCard(
     arrival: BusArrival,
     isTracked: Boolean,
     followingEtaMinutes: List<Int> = emptyList(),
+    walkMinutes: Int? = null,
+    showLeaveNow: Boolean = false,
+    showLiveScheduledBadge: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -170,10 +175,35 @@ fun MapArrivalCard(
         colors.livePositive
     }
     val borderColor = if (isTracked) accentColor else colors.cardBorder
+    val leaveInMinutes = if (showLeaveNow && walkMinutes != null) {
+        arrival.etaMinutes - walkMinutes
+    } else {
+        null
+    }
+    val leaveText = when {
+        leaveInMinutes == null -> null
+        leaveInMinutes >= 2 -> "Leave in ${leaveInMinutes}m"
+        leaveInMinutes in 0..1 -> "Leave now"
+        else -> "Likely missed"
+    }
+    val liveLabel = if (arrival.isLiveGps) "LIVE" else "SCHED"
+    val accessibilitySummary = buildString {
+        append("${arrival.routeName} to ${arrival.destination}, ")
+        append(if (arrival.isDue) "due now" else "in ${arrival.etaMinutes} minutes")
+        if (showLiveScheduledBadge) append(if (arrival.isLiveGps) ", live" else ", scheduled")
+        if (leaveText != null) append(", $leaveText")
+        if (followingEtaMinutes.isNotEmpty()) {
+            append(", then ${followingEtaMinutes.take(3).joinToString(", ")} minutes")
+        }
+        if (arrival.isWheelchairAccessible) append(", wheelchair accessible")
+    }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = accessibilitySummary
+            }
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = colors.cardSurface,
@@ -232,6 +262,33 @@ fun MapArrivalCard(
                                 )
                             }
                         }
+                        if (showLiveScheduledBadge) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            val liveBg = if (arrival.isLiveGps) {
+                                colors.livePositiveContainer
+                            } else {
+                                colors.delayWarningContainer
+                            }
+                            val liveFg = if (arrival.isLiveGps) {
+                                colors.livePositive
+                            } else {
+                                colors.delayWarning
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(liveBg)
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = liveLabel,
+                                    color = liveFg,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.4.sp
+                                )
+                            }
+                        }
                         if (isTracked) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
@@ -239,6 +296,32 @@ fun MapArrivalCard(
                                 color = accentColor,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (leaveText != null && leaveInMinutes != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val leaveBg = when {
+                            leaveInMinutes >= 2 -> colors.cardElevated
+                            leaveInMinutes in 0..1 -> colors.delayWarningContainer
+                            else -> Color(0x28EF4444)
+                        }
+                        val leaveFg = when {
+                            leaveInMinutes >= 2 -> colors.livePositive
+                            leaveInMinutes in 0..1 -> colors.delayWarning
+                            else -> Color(0xFFEF4444)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(leaveBg)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = leaveText,
+                                color = leaveFg,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

@@ -133,6 +133,7 @@ object BusArrivalAlertManager {
         ensureChannel(appCtx)
 
         val locMgr = appCtx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        var gpsEnabledForApproach = false
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 val distOut = FloatArray(1)
@@ -143,30 +144,46 @@ object BusArrivalAlertManager {
                     stop.longitude,
                     distOut
                 )
-                if (distOut[0] <= radiusMeters) {
+                val distMeters = distOut[0]
+                if (distMeters <= radiusMeters) {
                     showNotification(
                         context = appCtx,
                         title = "Approaching ${stop.name}",
-                        body = "About ${distOut[0].toInt()} m away • Get ready to get off Route $routeNumber",
+                        body = "About ${distMeters.toInt()} m away • Get ready to get off Route $routeNumber",
                         notificationId = PROXIMITY_NOTIFICATION_ID
                     )
                     cancelStopProximityAlert()
+                } else if (distMeters <= 800f && !gpsEnabledForApproach && hasFine) {
+                    // Promote to high-accuracy GPS only when within 800 m of target stop
+                    runCatching {
+                        if (locMgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                            locMgr.requestLocationUpdates(
+                                LocationManager.GPS_PROVIDER,
+                                10_000L,
+                                35f,
+                                this,
+                                Looper.getMainLooper()
+                            )
+                            gpsEnabledForApproach = true
+                        }
+                    }
                 }
             }
         }
 
         val registered = runCatching {
             var anyProvider = false
-            if (locMgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locMgr.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    10_000L,
-                    50f,
-                    listener,
-                    Looper.getMainLooper()
-                )
-                anyProvider = true
-            }
+            // Start with low-power network provider when far away; fall back to GPS immediately if unavailable
+            val lastLoc = runCatching {
+                locMgr.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: locMgr.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }.getOrNull()
+            val alreadyClose = lastLoc?.let {
+                val d = FloatArray(1)
+                Location.distanceBetween(it.latitude, it.longitude, stop.latitude, stop.longitude, d)
+                d[0] <= 800f
+            } ?: false
+
             if (locMgr.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locMgr.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
@@ -175,6 +192,17 @@ object BusArrivalAlertManager {
                     listener,
                     Looper.getMainLooper()
                 )
+                anyProvider = true
+            }
+            if (locMgr.isProviderEnabled(LocationManager.GPS_PROVIDER) && (!anyProvider || alreadyClose)) {
+                locMgr.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    10_000L,
+                    35f,
+                    listener,
+                    Looper.getMainLooper()
+                )
+                gpsEnabledForApproach = true
                 anyProvider = true
             }
             anyProvider
@@ -203,6 +231,19 @@ object BusArrivalAlertManager {
         proximityListener = null
         proximityManager = null
         activeStopAlert = null
+    }
+
+    fun sendTestAlert(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        ensureChannel(appCtx)
+        if (!hasNotificationPermission(appCtx)) return false
+        showNotification(
+            context = appCtx,
+            title = "Horizon Travel Times — Alerts Active",
+            body = "Arrival and get-off reminders are working on this device.",
+            notificationId = 7003
+        )
+        return true
     }
 
     private fun showNotification(

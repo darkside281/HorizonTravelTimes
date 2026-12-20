@@ -42,6 +42,15 @@ data class TransitUiState(
     val showLiveBusesOnMap: Boolean = true,
     val showTrainStations: Boolean = true,
     val showSmsShortcut: Boolean = true,
+    val showLeaveNow: Boolean = true,
+    val showClosureBadges: Boolean = true,
+    val showLiveScheduledBadge: Boolean = true,
+    val offlineCacheEnabled: Boolean = true,
+    val showShelterIndicator: Boolean = true,
+    val largerAccessibleText: Boolean = false,
+    val weeklyUpdateCheckEnabled: Boolean = true,
+    val updateAvailableTag: String? = null,
+    val isShowingOfflineCache: Boolean = false,
     val nationalRailToken: String = "",
     val bodsApiKey: String = "",
     val rttUsername: String = "",
@@ -74,6 +83,7 @@ data class TransitUiState(
     val serviceStatuses: List<ServiceLineStatus> = emptyList(),
     val searchSuggestions: List<StopSearchSuggestion> = emptyList(),
     val selectedStopNotices: List<StopNotice> = emptyList(),
+    val closedStopIds: Set<String> = emptySet(),
     val isRefreshingSaved: Boolean = false,
     val showSearchThisArea: Boolean = false,
     val pendingMapCenter: GeoCoord? = null
@@ -253,6 +263,9 @@ class TransitViewModel : ViewModel() {
     private var searchJob: Job? = null
     @Volatile
     private var isAppInForeground: Boolean = true
+    var onPersistOfflineCache: ((stops: List<RouteStop>, arrivals: List<BusArrival>) -> Unit)? = null
+    private var cachedOfflineStops: List<RouteStop> = emptyList()
+    private var cachedOfflineArrivals: List<BusArrival> = emptyList()
 
     init {
         startLiveTicker()
@@ -354,21 +367,28 @@ class TransitViewModel : ViewModel() {
     private fun startLiveTicker() {
         viewModelScope.launch {
             while (true) {
-                delay(1000L)
-                // Battery saver: pause 1s UI ticking when backgrounded or on tabs without countdowns
-                val currentTab = _uiState.value.selectedTab
-                val hasDetailOpen = _uiState.value.detailArrivalId != null
-                if (!isAppInForeground || (!hasDetailOpen && (currentTab == MainTab.PLAN || currentTab == MainTab.OPTIONS))) {
-                    continue
+                val stateSnapshot = _uiState.value
+                val currentTab = stateSnapshot.selectedTab
+                val hasDetailOpen = stateSnapshot.detailArrivalId != null
+                val shouldTick = isAppInForeground && (hasDetailOpen || currentTab == MainTab.MAP)
+                // Tick 1s when detail countdown (m:ss) is open, 5s on Map stop list (whole minutes), 2s idle check
+                val stepSeconds = when {
+                    !shouldTick -> 2
+                    hasDetailOpen -> 1
+                    else -> 5
                 }
+                delay(stepSeconds * 1000L)
+                val freshState = _uiState.value
+                val stillShouldTick = isAppInForeground && (freshState.detailArrivalId != null || freshState.selectedTab == MainTab.MAP)
+                if (!stillShouldTick) continue
                 _uiState.update { state ->
                     val updatedArrivals = state.arrivals.map { arrival ->
                         val nextEta = if (state.hasRealStopsLoaded) {
-                            (arrival.etaSeconds - 1).coerceAtLeast(0)
+                            (arrival.etaSeconds - stepSeconds).coerceAtLeast(0)
                         } else if (arrival.etaSeconds <= 15) {
                             arrival.totalJourneySeconds - 120
                         } else {
-                            arrival.etaSeconds - 1
+                            (arrival.etaSeconds - stepSeconds).coerceAtLeast(0)
                         }
                         val nextStopIndex = when {
                             nextEta < 180 -> (arrival.stopSequence.size - 2).coerceAtLeast(0)
@@ -382,13 +402,13 @@ class TransitViewModel : ViewModel() {
                         )
                     }
                     val updatedFix = state.trackedVehicleFix?.let { fix ->
-                        fix.copy(timeToNextStopSeconds = (fix.timeToNextStopSeconds - 1).coerceAtLeast(0))
+                        fix.copy(timeToNextStopSeconds = (fix.timeToNextStopSeconds - stepSeconds).coerceAtLeast(0))
                     }
                     state.copy(
                         arrivals = updatedArrivals,
                         trackedVehicleFix = updatedFix,
-                        busClockSeconds = state.busClockSeconds + 1,
-                        lastUpdatedSecondsAgo = state.lastUpdatedSecondsAgo + 1
+                        busClockSeconds = state.busClockSeconds + stepSeconds,
+                        lastUpdatedSecondsAgo = state.lastUpdatedSecondsAgo + stepSeconds
                     )
                 }
             }
@@ -401,6 +421,9 @@ class TransitViewModel : ViewModel() {
                 delay(30_000L)
                 if (!isAppInForeground) continue
                 val state = _uiState.value
+                // Only poll stop arrivals when on Map tab or viewing a specific departure detail
+                val needsPolling = state.selectedTab == MainTab.MAP || state.detailArrivalId != null || state.trackedArrivalId != null
+                if (!needsPolling) continue
                 if (state.hasRealStopsLoaded && !state.isRefreshingArrivals) {
                     val stopIdsToRefresh = buildSet {
                         add(state.selectedStopId)
@@ -535,6 +558,102 @@ class TransitViewModel : ViewModel() {
         _uiState.update { it.copy(selectedRoutesByStop = map) }
     }
 
+    fun setShowLeaveNow(enabled: Boolean) {
+        _uiState.update { it.copy(showLeaveNow = enabled) }
+    }
+
+    fun toggleShowLeaveNow(): Boolean {
+        val next = !_uiState.value.showLeaveNow
+        _uiState.update { it.copy(showLeaveNow = next) }
+        return next
+    }
+
+    fun setShowClosureBadges(enabled: Boolean) {
+        _uiState.update { it.copy(showClosureBadges = enabled) }
+    }
+
+    fun toggleShowClosureBadges(): Boolean {
+        val next = !_uiState.value.showClosureBadges
+        _uiState.update { it.copy(showClosureBadges = next) }
+        return next
+    }
+
+    fun setShowLiveScheduledBadge(enabled: Boolean) {
+        _uiState.update { it.copy(showLiveScheduledBadge = enabled) }
+    }
+
+    fun toggleShowLiveScheduledBadge(): Boolean {
+        val next = !_uiState.value.showLiveScheduledBadge
+        _uiState.update { it.copy(showLiveScheduledBadge = next) }
+        return next
+    }
+
+    fun setOfflineCacheEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(offlineCacheEnabled = enabled) }
+    }
+
+    fun toggleOfflineCacheEnabled(): Boolean {
+        val next = !_uiState.value.offlineCacheEnabled
+        _uiState.update { it.copy(offlineCacheEnabled = next) }
+        return next
+    }
+
+    fun setShowShelterIndicator(enabled: Boolean) {
+        _uiState.update { it.copy(showShelterIndicator = enabled) }
+    }
+
+    fun toggleShowShelterIndicator(): Boolean {
+        val next = !_uiState.value.showShelterIndicator
+        _uiState.update { it.copy(showShelterIndicator = next) }
+        return next
+    }
+
+    fun setLargerAccessibleText(enabled: Boolean) {
+        _uiState.update { it.copy(largerAccessibleText = enabled) }
+    }
+
+    fun toggleLargerAccessibleText(): Boolean {
+        val next = !_uiState.value.largerAccessibleText
+        _uiState.update { it.copy(largerAccessibleText = next) }
+        return next
+    }
+
+    fun setWeeklyUpdateCheckEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(weeklyUpdateCheckEnabled = enabled) }
+    }
+
+    fun toggleWeeklyUpdateCheckEnabled(): Boolean {
+        val next = !_uiState.value.weeklyUpdateCheckEnabled
+        _uiState.update { it.copy(weeklyUpdateCheckEnabled = next) }
+        return next
+    }
+
+    fun setUpdateAvailableTag(tag: String?) {
+        _uiState.update { it.copy(updateAvailableTag = tag?.takeIf { t -> t.isNotBlank() }) }
+    }
+
+    fun clearOfflineCacheState() {
+        cachedOfflineStops = emptyList()
+        cachedOfflineArrivals = emptyList()
+        _uiState.update { it.copy(isShowingOfflineCache = false) }
+    }
+
+    fun restoreOfflineCache(stops: List<RouteStop>, arrivals: List<BusArrival>) {
+        cachedOfflineStops = stops
+        cachedOfflineArrivals = arrivals
+        if (_uiState.value.offlineCacheEnabled && stops.isNotEmpty() && !_uiState.value.hasRealStopsLoaded) {
+            _uiState.update { state ->
+                state.copy(
+                    stops = stops,
+                    selectedStopId = stops.first().id,
+                    arrivals = if (arrivals.isNotEmpty()) arrivals else state.arrivals,
+                    hasRealStopsLoaded = true,
+                    isShowingOfflineCache = true
+                )
+            }
+        }
+    }
+
     fun toggleRouteForSelectedStop(routeNumber: String): Map<String, Set<String>> {
         val stopId = _uiState.value.selectedStopId
         val normalized = routeNumber.trim().uppercase()
@@ -640,8 +759,23 @@ class TransitViewModel : ViewModel() {
     private fun refreshStopNotices(stopId: String) {
         viewModelScope.launch {
             val notices = TflTransitClient.fetchStopDisruptions(stopId)
-            if (_uiState.value.selectedStopId == stopId) {
-                _uiState.update { it.copy(selectedStopNotices = notices) }
+            val isClosed = notices.any {
+                it.category.equals("Closure", ignoreCase = true) ||
+                    it.category.contains("closed", ignoreCase = true) ||
+                    it.description.contains("stop is closed", ignoreCase = true) ||
+                    it.description.contains("station is closed", ignoreCase = true)
+            }
+            _uiState.update { state ->
+                val updatedClosed = if (isClosed) {
+                    state.closedStopIds + stopId
+                } else {
+                    state.closedStopIds - stopId
+                }
+                if (state.selectedStopId == stopId) {
+                    state.copy(selectedStopNotices = notices, closedStopIds = updatedClosed)
+                } else {
+                    state.copy(closedStopIds = updatedClosed)
+                }
             }
         }
     }
@@ -793,15 +927,31 @@ class TransitViewModel : ViewModel() {
                         selectedStopId = nearest.id,
                         hasRealStopsLoaded = true,
                         isLoadingNearbyStops = false,
+                        isShowingOfflineCache = false,
                         stopsErrorMessage = null,
                         mapRecenterTrigger = if (recenterMap) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
                     )
+                }
+                if (_uiState.value.offlineCacheEnabled) {
+                    cachedOfflineStops = tflStops
+                    onPersistOfflineCache?.invoke(tflStops, emptyList())
                 }
                 // Fetch real live countdown arrivals for the nearest 3 bus stops + notices for nearest
                 tflBusStops.take(3).forEachIndexed { idx, stop ->
                     refreshArrivalsForStop(stop, replaceAll = (idx == 0))
                 }
                 refreshStopNotices(nearest.id)
+                // Batch-check all nearby stops in the background so closed stops show red rings right away
+                if (_uiState.value.showClosureBadges) {
+                    viewModelScope.launch {
+                        val closed = TflTransitClient.fetchClosedStopIds(tflStops)
+                        if (closed.isNotEmpty()) {
+                            _uiState.update { state ->
+                                state.copy(closedStopIds = state.closedStopIds + closed)
+                            }
+                        }
+                    }
+                }
                 return@launch
             }
 
@@ -819,9 +969,15 @@ class TransitViewModel : ViewModel() {
                             trackedArrivalId = null,
                             hasRealStopsLoaded = true,
                             isLoadingNearbyStops = false,
+                            isShowingOfflineCache = false,
                             stopsErrorMessage = null,
                             mapRecenterTrigger = if (recenterMap) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
                         )
+                    }
+                    if (_uiState.value.offlineCacheEnabled) {
+                        cachedOfflineStops = stops
+                        cachedOfflineArrivals = liveArrivals
+                        onPersistOfflineCache?.invoke(stops, liveArrivals)
                     }
                 } else {
                     _uiState.update {
@@ -832,11 +988,25 @@ class TransitViewModel : ViewModel() {
                     }
                 }
             }.onFailure {
-                _uiState.update {
-                    it.copy(
-                        isLoadingNearbyStops = false,
-                        stopsErrorMessage = "Unable to reach TfL/OSM stop service"
-                    )
+                if (_uiState.value.offlineCacheEnabled && cachedOfflineStops.isNotEmpty()) {
+                    _uiState.update { state ->
+                        state.copy(
+                            stops = cachedOfflineStops,
+                            arrivals = if (cachedOfflineArrivals.isNotEmpty()) cachedOfflineArrivals else state.arrivals,
+                            selectedStopId = cachedOfflineStops.first().id,
+                            hasRealStopsLoaded = true,
+                            isLoadingNearbyStops = false,
+                            isShowingOfflineCache = true,
+                            stopsErrorMessage = "Offline • Showing cached stops & times"
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingNearbyStops = false,
+                            stopsErrorMessage = "Unable to reach TfL/OSM stop service"
+                        )
+                    }
                 }
             }
         }
@@ -903,9 +1073,16 @@ class TransitViewModel : ViewModel() {
                         trackedArrivalId = state.trackedArrivalId?.takeIf { id -> merged.any { it.id == id } },
                         detailArrivalId = state.detailArrivalId,
                         isRefreshingArrivals = false,
+                        isShowingOfflineCache = false,
                         lastUpdatedSecondsAgo = 0,
                         stopsErrorMessage = null
                     )
+                }
+                if (_uiState.value.offlineCacheEnabled) {
+                    val snapshot = _uiState.value
+                    cachedOfflineStops = snapshot.stops
+                    cachedOfflineArrivals = snapshot.arrivals
+                    onPersistOfflineCache?.invoke(snapshot.stops, snapshot.arrivals)
                 }
                 val trackedBus = _uiState.value.arrivals.firstOrNull {
                     it.id == _uiState.value.trackedArrivalId && it.stopId == _uiState.value.selectedStopId

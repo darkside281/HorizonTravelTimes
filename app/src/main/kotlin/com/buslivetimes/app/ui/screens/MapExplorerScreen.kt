@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -89,12 +90,17 @@ fun MapExplorerScreen(
         )
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    val sheetFraction = if (sheetExpanded) 0.66f else 0.51f
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val sheetHeight = maxHeight * sheetFraction
+        val mapCornerOverlap = 28.dp
+
         // Real interactive OpenStreetMap centered on your GPS location
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(if (sheetExpanded) 0.42f else 0.54f)
+                .height((maxHeight - sheetHeight + mapCornerOverlap).coerceAtLeast(0.dp))
         ) {
             OsmTransitMapView(
                 stops = uiState.stops,
@@ -103,6 +109,8 @@ fun MapExplorerScreen(
                 isDarkMode = uiState.isDarkMode,
                 recenterTrigger = uiState.mapRecenterTrigger,
                 showLiveBuses = uiState.showLiveBusesOnMap,
+                showWalkingRoute = uiState.showLeaveNow,
+                closedStopIds = if (uiState.showClosureBadges) uiState.closedStopIds else emptySet(),
                 liveBusMarkers = uiState.liveBusMarkers,
                 routePolyline = uiState.activeRoutePolyline,
                 onSelectStop = onSelectStop,
@@ -156,60 +164,61 @@ fun MapExplorerScreen(
                 }
             }
 
-            // Floating "Search this area" pill when user pans/zooms away from loaded stops
-            if (uiState.showSearchThisArea && !uiState.isLoadingNearbyStops) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 38.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onSearchThisArea),
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.accentCta,
-                    shadowElevation = if (colors.isDark) 0.dp else 8.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = TransitIcons.Search,
-                            contentDescription = "Search this area",
-                            tint = colors.onAccentCta,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Search this area",
-                            color = colors.onAccentCta,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+        }
 
-            // Floating Locate Me & Refresh Nearby Stops button
+        // Floating "Search this area" pill when user pans/zooms away from loaded stops
+        if (uiState.showSearchThisArea && !uiState.isLoadingNearbyStops) {
             Surface(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 36.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRequestLocation),
-                shape = CircleShape,
-                color = colors.cardSurface,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                shadowElevation = if (colors.isDark) 0.dp else 6.dp
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = sheetHeight + 12.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onSearchThisArea),
+                shape = RoundedCornerShape(999.dp),
+                color = colors.accentCta,
+                shadowElevation = if (colors.isDark) 0.dp else 8.dp
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
-                        imageVector = TransitIcons.MyLocation,
-                        contentDescription = "Center on my GPS location",
-                        tint = if (uiState.userGpsLocation != null) Color(0xFF2563EB) else colors.textPrimary,
-                        modifier = Modifier.size(20.dp)
+                        imageVector = TransitIcons.Search,
+                        contentDescription = "Search this area",
+                        tint = colors.onAccentCta,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Search this area",
+                        color = colors.onAccentCta,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
+            }
+        }
+
+        // Floating Locate Me & Refresh Nearby Stops button
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = sheetHeight + 12.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onRequestLocation),
+            shape = CircleShape,
+            color = colors.cardSurface,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = if (colors.isDark) 0.dp else 6.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = TransitIcons.MyLocation,
+                    contentDescription = "Center on my GPS location",
+                    tint = if (uiState.userGpsLocation != null) Color(0xFF2563EB) else colors.textPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
@@ -282,7 +291,7 @@ fun MapExplorerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(if (sheetExpanded) 0.66f else 0.51f),
+                .height(sheetHeight),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = colors.cardSurface,
             shadowElevation = if (colors.isDark) 0.dp else 12.dp,
@@ -352,14 +361,57 @@ fun MapExplorerScreen(
                             .clickable { showUpcomingStopsPopup = true }
                             .padding(vertical = 2.dp)
                     ) {
-                        Text(
-                            text = "${selectedStop.name} — ${selectedStop.bay}",
-                            color = colors.textPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${selectedStop.name} — ${selectedStop.bay}",
+                                color = colors.textPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (uiState.showClosureBadges && uiState.selectedStopNotices.isNotEmpty()) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val badgeInfo = when {
+                                    uiState.selectedStopNotices.any {
+                                        it.category.contains("part closure", ignoreCase = true) ||
+                                            it.description.contains("part closed", ignoreCase = true)
+                                    } -> "PART CLOSED" to colors.delayWarning
+                                    uiState.selectedStopNotices.any {
+                                        it.category.contains("exit only", ignoreCase = true) ||
+                                            it.description.contains("exit only", ignoreCase = true)
+                                    } -> "EXIT ONLY" to colors.delayWarning
+                                    uiState.selectedStopNotices.any {
+                                        it.category.equals("Closure", ignoreCase = true) ||
+                                            it.category.contains("closed", ignoreCase = true) ||
+                                            it.description.contains("stop is closed", ignoreCase = true) ||
+                                            it.description.contains("station is closed", ignoreCase = true)
+                                    } -> "CLOSED" to Color(0xFFEF4444)
+                                    else -> "ALERT" to colors.delayWarning
+                                }
+                                val (badgeLabel, badgeFg) = badgeInfo
+                                val badgeBg = if (badgeLabel == "CLOSED") {
+                                    Color(0x28EF4444)
+                                } else {
+                                    colors.delayWarningContainer
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(badgeBg)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        color = badgeFg,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.5.sp
+                                    )
+                                }
+                            }
+                        }
                         val cleanSubtitle = buildList {
                             when {
                                 selectedStop.isTrainStation -> Unit
@@ -382,32 +434,32 @@ fun MapExplorerScreen(
 
                     IconButton(
                         onClick = onManualRefresh,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = TransitIcons.Refresh,
                             contentDescription = "Refresh live bus times",
                             tint = if (uiState.isRefreshingArrivals) colors.livePositive else colors.textSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
                     IconButton(
                         onClick = onToggleSaveStop,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         val isSaved = uiState.isSelectedStopSaved
                         Icon(
                             imageVector = if (isSaved) TransitIcons.BookmarkFilled else TransitIcons.BookmarkOutline,
                             contentDescription = if (isSaved) "Remove saved stop" else "Save stop",
                             tint = if (isSaved) colors.livePositive else colors.textSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
                 // Stop disruption / closure notice box — ONLY shown when TfL reports an active notice
-                if (uiState.selectedStopNotices.isNotEmpty()) {
+                if (uiState.showClosureBadges && uiState.selectedStopNotices.isNotEmpty()) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -516,16 +568,41 @@ fun MapExplorerScreen(
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(selectedStop.facilities) { facility ->
+                                val isShelterCue = uiState.showShelterIndicator &&
+                                    (facility.equals("Shelter", ignoreCase = true) || facility.equals("Open air", ignoreCase = true))
+                                if (!uiState.showShelterIndicator &&
+                                    (facility.equals("Shelter", ignoreCase = true) || facility.equals("Open air", ignoreCase = true))
+                                ) {
+                                    return@items
+                                }
+                                val chipBg = when {
+                                    isShelterCue && facility.equals("Shelter", ignoreCase = true) -> colors.livePositiveContainer
+                                    isShelterCue && facility.equals("Open air", ignoreCase = true) -> colors.delayWarningContainer
+                                    else -> colors.cardSurface
+                                }
+                                val chipFg = when {
+                                    isShelterCue && facility.equals("Shelter", ignoreCase = true) -> colors.livePositive
+                                    isShelterCue && facility.equals("Open air", ignoreCase = true) -> colors.delayWarning
+                                    else -> colors.textSecondary
+                                }
+                                val chipLabel = when {
+                                    isShelterCue && facility.equals("Shelter", ignoreCase = true) -> "Sheltered"
+                                    isShelterCue && facility.equals("Open air", ignoreCase = true) -> "No shelter"
+                                    else -> facility
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = colors.cardSurface,
-                                    border = BorderStroke(0.5.dp, colors.cardBorder)
+                                    color = chipBg,
+                                    border = BorderStroke(
+                                        0.5.dp,
+                                        if (isShelterCue) chipFg.copy(alpha = 0.5f) else colors.cardBorder
+                                    )
                                 ) {
                                     Text(
-                                        text = facility,
-                                        color = colors.textSecondary,
+                                        text = chipLabel,
+                                        color = chipFg,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = if (isShelterCue) FontWeight.Bold else FontWeight.Medium,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
@@ -578,12 +655,12 @@ fun MapExplorerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (uiState.isRefreshingArrivals) {
-                                "Refreshing live TfL times…"
-                            } else {
-                                "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
+                            text = when {
+                                uiState.isRefreshingArrivals -> "Refreshing live TfL times…"
+                                uiState.isShowingOfflineCache -> "Offline • Showing cached times"
+                                else -> "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
                             },
-                            color = colors.textSecondary,
+                            color = if (uiState.isShowingOfflineCache) colors.delayWarning else colors.textSecondary,
                             fontSize = 11.sp
                         )
                     }
@@ -719,6 +796,9 @@ fun MapExplorerScreen(
                                     arrival = primary,
                                     isTracked = group.any { it.id == uiState.trackedArrivalId },
                                     followingEtaMinutes = following,
+                                    walkMinutes = LocationHelper.estimateWalkMinutes(selectedStop.distanceMeters),
+                                    showLeaveNow = uiState.showLeaveNow,
+                                    showLiveScheduledBadge = uiState.showLiveScheduledBadge,
                                     onClick = { onOpenDetail(primary.id) }
                                 )
                             }
@@ -739,6 +819,9 @@ fun MapExplorerScreen(
                                 arrival = primary,
                                 isTracked = group.any { it.id == uiState.trackedArrivalId },
                                 followingEtaMinutes = following,
+                                walkMinutes = LocationHelper.estimateWalkMinutes(selectedStop.distanceMeters),
+                                showLeaveNow = uiState.showLeaveNow,
+                                showLiveScheduledBadge = uiState.showLiveScheduledBadge,
                                 onClick = { onOpenDetail(primary.id) }
                             )
                         }

@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 
 enum class AppThemeMode(val id: String, val label: String) {
     HORIZON("horizon", "Horizon"),
+    AURORA("aurora", "Aurora"),
     LIGHT("light", "Light"),
     OLED_DARK("oled_dark", "OLED Dark");
 
@@ -118,6 +119,45 @@ private val HorizonTransitColors = TransitColors(
     onAccentCta = Color(0xFF042218)
 )
 
+private val AuroraTransitColors = TransitColors(
+    isDark = true,
+    livePositive = primaryAurora,
+    livePositiveContainer = Color(0xFF112D32),
+    delayWarning = DelayAmber,
+    delayWarningContainer = Color(0xFF312611),
+    cardSurface = surfaceAurora,
+    cardElevated = surfaceVariantAurora,
+    cardBorder = borderAurora,
+    textPrimary = onSurfaceAurora,
+    textSecondary = onSurfaceVariantAurora,
+    mapLand = Color(0xFF0E0D1B),
+    mapPark = Color(0xFF10242A),
+    mapWater = Color(0xFF121836),
+    mapRoadMajor = Color(0xFF252142),
+    mapRoadMinor = Color(0xFF18152E),
+    chipSelectedBg = Color(0xFF211C3F),
+    chipSelectedBorder = secondaryAurora,
+    chipSelectedText = tertiaryAurora,
+    trackBackground = Color(0xFF2D274D),
+    accentCta = primaryAurora,
+    onAccentCta = Color(0xFF0A0F1E)
+)
+
+private val AuroraColorScheme = darkColorScheme(
+    primary = primaryAurora,
+    onPrimary = Color(0xFF0A0F1E),
+    primaryContainer = primaryContainerAurora,
+    secondary = secondaryAurora,
+    tertiary = tertiaryAurora,
+    background = backgroundAurora,
+    surface = surfaceAurora,
+    surfaceVariant = surfaceVariantAurora,
+    onBackground = onSurfaceAurora,
+    onSurface = onSurfaceAurora,
+    onSurfaceVariant = onSurfaceVariantAurora,
+    outline = borderAurora
+)
+
 private val HorizonColorScheme = darkColorScheme(
     primary = primaryHorizon,
     onPrimary = Color(0xFF042218),
@@ -183,11 +223,13 @@ fun BusLiveTimesTheme(
     }
     val colorScheme = when (resolvedMode) {
         AppThemeMode.HORIZON -> HorizonColorScheme
+        AppThemeMode.AURORA -> AuroraColorScheme
         AppThemeMode.LIGHT -> LightColorScheme
         AppThemeMode.OLED_DARK -> DarkColorScheme
     }
     val transitColors = when (resolvedMode) {
         AppThemeMode.HORIZON -> HorizonTransitColors
+        AppThemeMode.AURORA -> AuroraTransitColors
         AppThemeMode.LIGHT -> LightTransitColors
         AppThemeMode.OLED_DARK -> DarkTransitColors
     }

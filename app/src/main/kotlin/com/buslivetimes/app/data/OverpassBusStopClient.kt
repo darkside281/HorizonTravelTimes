@@ -108,7 +108,11 @@ object OverpassBusStopClient {
             val distanceMeters = distArray[0].roundToInt().coerceAtLeast(1)
 
             val facilities = buildList {
-                if (tags?.optString("shelter") == "yes") add("Shelter")
+                when (tags?.optString("shelter")) {
+                    "yes" -> add("Shelter")
+                    "no" -> add("Open air")
+                    else -> if (tags?.optString("covered") == "yes") add("Shelter")
+                }
                 if (tags?.optString("bench") == "yes") add("Bench")
                 if (tags?.optString("wheelchair") == "yes") add("Step-free")
                 if (tags?.optString("lit") == "yes") add("Lit")

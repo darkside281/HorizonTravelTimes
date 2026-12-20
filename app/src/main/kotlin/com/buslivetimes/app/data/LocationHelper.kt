@@ -105,8 +105,12 @@ object LocationHelper {
         }
     }
 
+    fun estimateWalkMinutes(distanceMeters: Int): Int {
+        return (distanceMeters / 80f).roundToInt().coerceAtLeast(1)
+    }
+
     fun formatWalkDistance(distanceMeters: Int): String {
-        val walkMinutes = (distanceMeters / 80f).roundToInt().coerceAtLeast(1)
+        val walkMinutes = estimateWalkMinutes(distanceMeters)
         val distanceText = if (distanceMeters >= 1000) {
             "%.1f km".format(distanceMeters / 1000f)
         } else {

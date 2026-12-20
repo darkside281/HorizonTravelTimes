@@ -66,6 +66,15 @@ fun TransitApp(
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
     onToggleShowSmsShortcut: () -> Unit = {},
+    onToggleShowLeaveNow: () -> Unit = {},
+    onToggleShowClosureBadges: () -> Unit = {},
+    onToggleShowLiveScheduledBadge: () -> Unit = {},
+    onToggleOfflineCacheEnabled: () -> Unit = {},
+    onToggleShowShelterIndicator: () -> Unit = {},
+    onToggleLargerAccessibleText: () -> Unit = {},
+    onToggleWeeklyUpdateCheck: () -> Unit = {},
+    onClearOfflineCache: () -> Unit = {},
+    onUpdateBadgeChanged: (String?) -> Unit = {},
     onToggleRouteFilter: (String) -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
@@ -131,6 +140,7 @@ fun TransitApp(
                 bottomBar = {
                     TransitBottomBar(
                         selectedTab = uiState.selectedTab,
+                        hasUpdateBadge = uiState.updateAvailableTag != null,
                         onSelectTab = onSelectTab
                     )
                 }
@@ -182,6 +192,15 @@ fun TransitApp(
                             onToggleShowLiveBuses = onToggleShowLiveBuses,
                             onToggleShowTrainStations = onToggleShowTrainStations,
                             onToggleShowSmsShortcut = onToggleShowSmsShortcut,
+                            onToggleShowLeaveNow = onToggleShowLeaveNow,
+                            onToggleShowClosureBadges = onToggleShowClosureBadges,
+                            onToggleShowLiveScheduledBadge = onToggleShowLiveScheduledBadge,
+                            onToggleOfflineCacheEnabled = onToggleOfflineCacheEnabled,
+                            onToggleShowShelterIndicator = onToggleShowShelterIndicator,
+                            onToggleLargerAccessibleText = onToggleLargerAccessibleText,
+                            onToggleWeeklyUpdateCheck = onToggleWeeklyUpdateCheck,
+                            onClearOfflineCache = onClearOfflineCache,
+                            onUpdateBadgeChanged = onUpdateBadgeChanged,
                             onSaveNationalRailToken = onSaveNationalRailToken,
                             onSaveBodsApiKey = onSaveBodsApiKey,
                             onSaveRttCredentials = onSaveRttCredentials
@@ -196,6 +215,7 @@ fun TransitApp(
 @Composable
 private fun TransitBottomBar(
     selectedTab: MainTab,
+    hasUpdateBadge: Boolean = false,
     onSelectTab: (MainTab) -> Unit
 ) {
     val colors = TransitTheme.colors
@@ -246,6 +266,15 @@ private fun TransitBottomBar(
                             tint = tint,
                             modifier = Modifier.size(21.dp)
                         )
+                        if (tab == MainTab.OPTIONS && hasUpdateBadge) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(colors.livePositive)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

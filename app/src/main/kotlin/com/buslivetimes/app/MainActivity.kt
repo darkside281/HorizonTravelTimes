@@ -10,10 +10,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -40,6 +43,28 @@ class MainActivity : ComponentActivity() {
         viewModel.setShowLiveBusesOnMap(AppPreferences.isShowLiveBusesEnabled(this))
         viewModel.setShowTrainStations(AppPreferences.isShowTrainStationsEnabled(this))
         viewModel.setShowSmsShortcut(AppPreferences.isShowSmsShortcutEnabled(this))
+        viewModel.setShowLeaveNow(AppPreferences.isShowLeaveNowEnabled(this))
+        viewModel.setShowClosureBadges(AppPreferences.isShowClosureBadgesEnabled(this))
+        viewModel.setShowLiveScheduledBadge(AppPreferences.isShowLiveScheduledBadgeEnabled(this))
+        val offlineEnabled = AppPreferences.isOfflineCacheEnabled(this)
+        viewModel.setOfflineCacheEnabled(offlineEnabled)
+        viewModel.setShowShelterIndicator(AppPreferences.isShowShelterIndicatorEnabled(this))
+        viewModel.setLargerAccessibleText(AppPreferences.isLargerAccessibleTextEnabled(this))
+        val weeklyCheckEnabled = AppPreferences.isWeeklyUpdateCheckEnabled(this)
+        viewModel.setWeeklyUpdateCheckEnabled(weeklyCheckEnabled)
+        viewModel.setUpdateAvailableTag(AppPreferences.getUpdateAvailableTag(this))
+        viewModel.onPersistOfflineCache = { stops, arrivals ->
+            if (AppPreferences.isOfflineCacheEnabled(this)) {
+                if (stops.isNotEmpty()) AppPreferences.saveOfflineStopsCache(this, stops)
+                if (arrivals.isNotEmpty()) AppPreferences.saveOfflineArrivalsCache(this, arrivals)
+            }
+        }
+        if (offlineEnabled) {
+            viewModel.restoreOfflineCache(
+                AppPreferences.loadOfflineStopsCache(this),
+                AppPreferences.loadOfflineArrivalsCache(this)
+            )
+        }
         viewModel.setSavedStops(AppPreferences.loadSavedStops(this))
         viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(this))
         viewModel.setNationalRailToken(AppPreferences.getNationalRailToken(this))
@@ -78,6 +103,24 @@ class MainActivity : ComponentActivity() {
                             Manifest.permission.ACCESS_COARSE_LOCATION
                         )
                     )
+                }
+
+                // Quiet optional weekly background check for a newer GitHub release
+                if (AppPreferences.isWeeklyUpdateCheckEnabled(context)) {
+                    val lastCheck = AppPreferences.getLastUpdateCheckMs(context)
+                    val sevenDaysMs = 7L * 24 * 60 * 60 * 1000
+                    val now = System.currentTimeMillis()
+                    if (now - lastCheck >= sevenDaysMs) {
+                        val currentVersion = GitHubUpdateChecker.getCurrentVersionName(context)
+                        GitHubUpdateChecker.checkLatestRelease().onSuccess { release ->
+                            AppPreferences.setLastUpdateCheckMs(context, now)
+                            val tag = if (GitHubUpdateChecker.isNewerVersion(release.versionClean, currentVersion)) {
+                                release.tagName
+                            } else null
+                            AppPreferences.setUpdateAvailableTag(context, tag)
+                            viewModel.setUpdateAvailableTag(tag)
+                        }
+                    }
                 }
             }
 
@@ -136,6 +179,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
+            val baseDensity = LocalDensity.current
+            val effectiveDensity = if (uiState.largerAccessibleText) {
+                Density(density = baseDensity.density, fontScale = baseDensity.fontScale * 1.15f)
+            } else {
+                baseDensity
+            }
+            CompositionLocalProvider(LocalDensity provides effectiveDensity) {
             BusLiveTimesTheme(themeMode = uiState.themeMode, darkTheme = uiState.isDarkMode) {
                 TransitApp(
                     uiState = uiState,
@@ -187,6 +237,43 @@ class MainActivity : ComponentActivity() {
                         val enabled = viewModel.toggleShowSmsShortcut()
                         AppPreferences.setShowSmsShortcutEnabled(context, enabled)
                     },
+                    onToggleShowLeaveNow = {
+                        val enabled = viewModel.toggleShowLeaveNow()
+                        AppPreferences.setShowLeaveNowEnabled(context, enabled)
+                    },
+                    onToggleShowClosureBadges = {
+                        val enabled = viewModel.toggleShowClosureBadges()
+                        AppPreferences.setShowClosureBadgesEnabled(context, enabled)
+                    },
+                    onToggleShowLiveScheduledBadge = {
+                        val enabled = viewModel.toggleShowLiveScheduledBadge()
+                        AppPreferences.setShowLiveScheduledBadgeEnabled(context, enabled)
+                    },
+                    onToggleOfflineCacheEnabled = {
+                        val enabled = viewModel.toggleOfflineCacheEnabled()
+                        AppPreferences.setOfflineCacheEnabled(context, enabled)
+                    },
+                    onToggleShowShelterIndicator = {
+                        val enabled = viewModel.toggleShowShelterIndicator()
+                        AppPreferences.setShowShelterIndicatorEnabled(context, enabled)
+                    },
+                    onToggleLargerAccessibleText = {
+                        val enabled = viewModel.toggleLargerAccessibleText()
+                        AppPreferences.setLargerAccessibleTextEnabled(context, enabled)
+                    },
+                    onToggleWeeklyUpdateCheck = {
+                        val enabled = viewModel.toggleWeeklyUpdateCheckEnabled()
+                        AppPreferences.setWeeklyUpdateCheckEnabled(context, enabled)
+                    },
+                    onClearOfflineCache = {
+                        AppPreferences.clearOfflineCache(context)
+                        viewModel.clearOfflineCacheState()
+                    },
+                    onUpdateBadgeChanged = { tag ->
+                        AppPreferences.setUpdateAvailableTag(context, tag)
+                        AppPreferences.setLastUpdateCheckMs(context, System.currentTimeMillis())
+                        viewModel.setUpdateAvailableTag(tag)
+                    },
                     onToggleRouteFilter = { routeNum ->
                         val updated = viewModel.toggleRouteForSelectedStop(routeNum)
                         AppPreferences.saveSelectedRoutesByStop(context, updated)
@@ -214,6 +301,7 @@ class MainActivity : ComponentActivity() {
                         AppPreferences.setThemeMode(context, mode)
                     }
                 )
+            }
             }
         }
     }

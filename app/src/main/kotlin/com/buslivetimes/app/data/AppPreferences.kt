@@ -12,6 +12,18 @@ object AppPreferences {
     private const val KEY_SHOW_LIVE_BUSES = "show_live_buses_on_map"
     private const val KEY_SHOW_TRAIN_STATIONS = "show_train_stations"
     private const val KEY_SHOW_SMS_SHORTCUT = "show_sms_shortcut"
+    private const val KEY_SHOW_LEAVE_NOW = "show_leave_now"
+    private const val KEY_SHOW_CLOSURE_BADGES = "show_closure_badges"
+    private const val KEY_SHOW_LIVE_SCHEDULED_BADGE = "show_live_scheduled_badge"
+    private const val KEY_OFFLINE_CACHE_ENABLED = "offline_cache_enabled"
+    private const val KEY_SHOW_SHELTER_INDICATOR = "show_shelter_indicator"
+    private const val KEY_LARGER_ACCESSIBLE_TEXT = "larger_accessible_text"
+    private const val KEY_OFFLINE_STOPS = "offline_cached_stops_json"
+    private const val KEY_OFFLINE_ARRIVALS = "offline_cached_arrivals_json"
+    private const val KEY_OFFLINE_CACHE_TIME = "offline_cache_timestamp_ms"
+    private const val KEY_WEEKLY_UPDATE_CHECK = "weekly_update_check_enabled"
+    private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+    private const val KEY_UPDATE_AVAILABLE_TAG = "update_available_tag"
     private const val KEY_SAVED_STOPS = "saved_stops_json"
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
     private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
@@ -85,9 +97,246 @@ object AppPreferences {
             .apply()
     }
 
-    fun loadSavedStops(context: Context): List<RouteStop> {
+    fun isShowLeaveNowEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_LEAVE_NOW, true)
+    }
+
+    fun setShowLeaveNowEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_LEAVE_NOW, enabled)
+            .apply()
+    }
+
+    fun isShowClosureBadgesEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_CLOSURE_BADGES, true)
+    }
+
+    fun setShowClosureBadgesEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_CLOSURE_BADGES, enabled)
+            .apply()
+    }
+
+    fun isShowLiveScheduledBadgeEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_LIVE_SCHEDULED_BADGE, true)
+    }
+
+    fun setShowLiveScheduledBadgeEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_LIVE_SCHEDULED_BADGE, enabled)
+            .apply()
+    }
+
+    fun isOfflineCacheEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_OFFLINE_CACHE_ENABLED, true)
+    }
+
+    fun setOfflineCacheEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OFFLINE_CACHE_ENABLED, enabled)
+            .apply()
+    }
+
+    fun isShowShelterIndicatorEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_SHELTER_INDICATOR, true)
+    }
+
+    fun setShowShelterIndicatorEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_SHELTER_INDICATOR, enabled)
+            .apply()
+    }
+
+    fun isLargerAccessibleTextEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LARGER_ACCESSIBLE_TEXT, false)
+    }
+
+    fun setLargerAccessibleTextEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_LARGER_ACCESSIBLE_TEXT, enabled)
+            .apply()
+    }
+
+    fun isWeeklyUpdateCheckEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_WEEKLY_UPDATE_CHECK, true)
+    }
+
+    fun setWeeklyUpdateCheckEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WEEKLY_UPDATE_CHECK, enabled)
+            .apply()
+    }
+
+    fun getLastUpdateCheckMs(context: Context): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+    }
+
+    fun setLastUpdateCheckMs(context: Context, timeMs: Long) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_UPDATE_CHECK_MS, timeMs)
+            .apply()
+    }
+
+    fun getUpdateAvailableTag(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_UPDATE_AVAILABLE_TAG, null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun setUpdateAvailableTag(context: Context, tag: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_UPDATE_AVAILABLE_TAG, tag?.trim().orEmpty())
+            .apply()
+    }
+
+    fun clearOfflineCache(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_OFFLINE_STOPS)
+            .remove(KEY_OFFLINE_ARRIVALS)
+            .remove(KEY_OFFLINE_CACHE_TIME)
+            .apply()
+    }
+
+    fun saveOfflineStopsCache(context: Context, stops: List<RouteStop>) {
+        val arr = JSONArray()
+        stops.take(30).forEach { stop ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", stop.id)
+                    put("name", stop.name)
+                    put("bay", stop.bay)
+                    put("latitude", stop.latitude)
+                    put("longitude", stop.longitude)
+                    put("isNearby", stop.isNearby)
+                    put("stopCode", stop.stopCode)
+                    put("stopLetter", stop.stopLetter.orEmpty())
+                    if (stop.bearingDegrees != null) put("bearingDegrees", stop.bearingDegrees.toDouble())
+                    put("streetHint", stop.streetHint)
+                    put("distanceMeters", stop.distanceMeters)
+                    put("servingRoutes", JSONArray(stop.servingRoutes))
+                    put("facilities", JSONArray(stop.facilities))
+                    put("isTrainStation", stop.isTrainStation)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_OFFLINE_STOPS, arr.toString())
+            .putLong(KEY_OFFLINE_CACHE_TIME, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun loadOfflineStopsCache(context: Context): List<RouteStop> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_SAVED_STOPS, null) ?: return emptyList()
+            .getString(KEY_OFFLINE_STOPS, null) ?: return emptyList()
+        return parseStopsJsonArray(raw)
+    }
+
+    fun saveOfflineArrivalsCache(context: Context, arrivals: List<BusArrival>) {
+        val arr = JSONArray()
+        arrivals.take(60).forEach { a ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", a.id)
+                    put("routeId", a.routeId)
+                    put("routeNumber", a.routeNumber)
+                    put("routeName", a.routeName)
+                    put("destination", a.destination)
+                    put("stopId", a.stopId)
+                    put("stopName", a.stopName)
+                    put("bay", a.bay)
+                    put("etaSeconds", a.etaSeconds)
+                    put("totalJourneySeconds", a.totalJourneySeconds)
+                    put("status", a.status.name)
+                    put("occupancy", a.occupancy.name)
+                    put("isWheelchairAccessible", a.isWheelchairAccessible)
+                    put("isLiveGps", false)
+                    put("isNightRoute", a.isNightRoute)
+                    put("isNearby", a.isNearby)
+                    put("currentStopLabel", a.currentStopLabel)
+                    put("stopsAway", a.stopsAway)
+                    put("vehicleId", a.vehicleId)
+                    put("direction", a.direction)
+                    put("isTrain", a.isTrain)
+                    put("coachCount", a.coachCount)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_OFFLINE_ARRIVALS, arr.toString())
+            .putLong(KEY_OFFLINE_CACHE_TIME, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun loadOfflineArrivalsCache(context: Context): List<BusArrival> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_OFFLINE_ARRIVALS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val status = runCatching {
+                        BusStatus.valueOf(obj.optString("status", BusStatus.ON_TIME.name))
+                    }.getOrDefault(BusStatus.ON_TIME)
+                    val occupancy = runCatching {
+                        OccupancyLevel.valueOf(obj.optString("occupancy", OccupancyLevel.MEDIUM.name))
+                    }.getOrDefault(OccupancyLevel.MEDIUM)
+                    add(
+                        BusArrival(
+                            id = obj.optString("id"),
+                            routeId = obj.optString("routeId"),
+                            routeNumber = obj.optString("routeNumber"),
+                            routeName = obj.optString("routeName"),
+                            destination = obj.optString("destination"),
+                            stopId = obj.optString("stopId"),
+                            stopName = obj.optString("stopName"),
+                            bay = obj.optString("bay"),
+                            etaSeconds = obj.optInt("etaSeconds"),
+                            totalJourneySeconds = obj.optInt("totalJourneySeconds", 600),
+                            status = status,
+                            occupancy = occupancy,
+                            isWheelchairAccessible = obj.optBoolean("isWheelchairAccessible", true),
+                            isLiveGps = false,
+                            isNightRoute = obj.optBoolean("isNightRoute", false),
+                            isNearby = obj.optBoolean("isNearby", true),
+                            currentStopLabel = obj.optString("currentStopLabel"),
+                            stopsAway = obj.optInt("stopsAway", 1),
+                            routeColor = androidx.compose.ui.graphics.Color(0xFFDC241F),
+                            darkBadgeBg = androidx.compose.ui.graphics.Color(0xFF1E293B),
+                            stopSequence = emptyList(),
+                            activeStopIndex = 0,
+                            vehicleId = obj.optString("vehicleId"),
+                            direction = obj.optString("direction"),
+                            isTrain = obj.optBoolean("isTrain", false),
+                            coachCount = obj.optInt("coachCount", 0)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseStopsJsonArray(raw: String): List<RouteStop> {
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -131,6 +380,12 @@ object AppPreferences {
                 }
             }
         }.getOrDefault(emptyList())
+    }
+
+    fun loadSavedStops(context: Context): List<RouteStop> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_STOPS, null) ?: return emptyList()
+        return parseStopsJsonArray(raw)
     }
 
     fun saveStops(context: Context, stops: List<RouteStop>) {

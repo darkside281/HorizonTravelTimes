@@ -716,6 +716,43 @@ object TflTransitClient {
     }
 
     /**
+     * Batch-checks TfL StopPoint disruptions for multiple nearby stops so closed stops
+     * can be ringed in red on the map before the user taps them.
+     */
+    suspend fun fetchClosedStopIds(stops: List<RouteStop>): Set<String> = withContext(Dispatchers.IO) {
+        val tflStops = stops.filter { it.id.isNotBlank() && !it.id.startsWith("osm_") }
+        if (tflStops.isEmpty()) return@withContext emptySet()
+        val idSet = tflStops.map { it.id }.toSet()
+        val closedIds = mutableSetOf<String>()
+        tflStops.map { it.id }.chunked(15).forEach { chunk ->
+            runCatching {
+                val idsParam = chunk.joinToString(",")
+                val urlStr = "https://api.tfl.gov.uk/StopPoint/$idsParam/Disruption"
+                val body = httpGet(urlStr)
+                val array = JSONArray(body)
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val type = obj.optString("type").trim()
+                        .ifBlank { obj.optString("category").trim() }
+                    val desc = obj.optString("description")
+                    val isClosed = type.equals("Closure", ignoreCase = true) ||
+                        type.contains("closed", ignoreCase = true) ||
+                        desc.contains("stop is closed", ignoreCase = true) ||
+                        desc.contains("station is closed", ignoreCase = true)
+                    if (!isClosed) continue
+                    val atco = obj.optString("atcoCode").trim()
+                    val stationAtco = obj.optString("stationAtcoCode").trim()
+                    if (atco in idSet) closedIds.add(atco)
+                    if (stationAtco in idSet) closedIds.add(stationAtco)
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "fetchClosedStopIds batch failed", err)
+            }
+        }
+        closedIds
+    }
+
+    /**
      * Fetches live TfL service status for Tube, Elizabeth line, Overground, DLR, and Tram.
      */
     suspend fun fetchServiceStatuses(): Result<List<ServiceLineStatus>> = withContext(Dispatchers.IO) {

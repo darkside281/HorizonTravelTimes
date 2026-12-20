@@ -58,6 +58,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.buslivetimes.app.data.BusArrivalAlertManager
 import com.buslivetimes.app.data.GeoCoord
 import com.buslivetimes.app.data.MapPoint
@@ -112,18 +115,13 @@ private fun LiveJourneyScreen(
     var currentLocation by remember { mutableStateOf<Location?>(null) }
     var showMiniMap by remember { mutableStateOf(true) }
 
-    // Stream foreground GPS while this live journey screen is open (cleans up automatically)
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Stream foreground GPS while this live journey screen is visible; pause automatically on ON_STOP
+    DisposableEffect(lifecycleOwner) {
         val locMgr = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
-        if (hasFine || hasCoarse) {
-            currentLocation = runCatching {
-                locMgr.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                    ?: locMgr.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            }.getOrNull()
-        }
 
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
@@ -131,7 +129,12 @@ private fun LiveJourneyScreen(
             }
         }
 
-        if (hasFine || hasCoarse) {
+        fun startUpdates() {
+            if (!hasFine && !hasCoarse) return
+            currentLocation = runCatching {
+                locMgr.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: locMgr.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }.getOrNull() ?: currentLocation
             runCatching {
                 if (locMgr.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                     locMgr.requestLocationUpdates(
@@ -154,8 +157,25 @@ private fun LiveJourneyScreen(
             }
         }
 
-        onDispose {
+        fun stopUpdates() {
             runCatching { locMgr.removeUpdates(listener) }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startUpdates()
+                Lifecycle.Event.ON_STOP -> stopUpdates()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startUpdates()
+        }
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopUpdates()
         }
     }
 

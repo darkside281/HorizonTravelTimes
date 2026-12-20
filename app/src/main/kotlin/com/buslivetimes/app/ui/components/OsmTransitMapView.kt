@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
@@ -61,6 +62,8 @@ fun OsmTransitMapView(
     isDarkMode: Boolean,
     recenterTrigger: Int,
     showLiveBuses: Boolean = false,
+    showWalkingRoute: Boolean = false,
+    closedStopIds: Set<String> = emptySet(),
     liveBusMarkers: List<LiveBusMarker> = emptyList(),
     routePolyline: List<GeoCoord> = emptyList(),
     onSelectStop: (String) -> Unit,
@@ -159,8 +162,10 @@ fun OsmTransitMapView(
                 }
             } else ""
             val stopKey = stops.joinToString(",") { it.id }
+            val closedKey = closedStopIds.sorted().joinToString(",")
             val polyKey = if (showLiveBuses) "${routePolyline.size}" else "0"
-            val signature = "$isDarkMode|$selectedStopId|$stopKey|$gpsKey|$showLiveBuses|$polyKey|$busKey"
+            val walkKey = if (showWalkingRoute && userLocation != null) "W1" else "W0"
+            val signature = "$isDarkMode|$selectedStopId|$stopKey|$closedKey|$gpsKey|$showLiveBuses|$walkKey|$polyKey|$busKey"
 
             // Skip rebuilding overlays & bitmaps if nothing visible on the map changed!
             if (lastOverlaySignature[0] == signature) return@AndroidView
@@ -171,6 +176,29 @@ fun OsmTransitMapView(
             )
 
             view.overlays.clear()
+
+            // Optional dotted walking line from user's GPS pin to selected stop
+            val selectedStopObj = stops.firstOrNull { it.id == selectedStopId }
+            if (showWalkingRoute && userLocation != null && selectedStopObj != null && selectedStopObj.distanceMeters in 20..2500) {
+                val walkLine = Polyline(view).apply {
+                    setPoints(
+                        listOf(
+                            GeoPoint(userLocation.latitude, userLocation.longitude),
+                            GeoPoint(selectedStopObj.latitude, selectedStopObj.longitude)
+                        )
+                    )
+                    outlinePaint.color = if (isDarkMode) {
+                        AndroidColor.parseColor("#60A5FA")
+                    } else {
+                        AndroidColor.parseColor("#2563EB")
+                    }
+                    outlinePaint.alpha = 215
+                    outlinePaint.strokeWidth = 6f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(14f, 14f), 0f)
+                }
+                view.overlays.add(walkLine)
+            }
 
             // Optional real TfL route polyline overlay when live buses are enabled
             if (showLiveBuses && routePolyline.size >= 2) {
@@ -190,18 +218,20 @@ fun OsmTransitMapView(
             // Directional bus stop markers with stop letter inside (cached bitmaps)
             stops.forEach { stop ->
                 val isSelected = stop.id == selectedStopId
+                val isClosed = stop.id in closedStopIds
                 val bearingBucket = stop.bearingDegrees?.let { (it / 15f).toInt() * 15 }
                 val cacheKey = if (stop.isTrainStation) {
-                    "T|$isSelected|$isDarkMode"
+                    "T|$isSelected|$isDarkMode|$isClosed"
                 } else {
-                    "B|${stop.stopLetter.orEmpty()}|$bearingBucket|$isSelected|$isDarkMode"
+                    "B|${stop.stopLetter.orEmpty()}|$bearingBucket|$isSelected|$isDarkMode|$isClosed"
                 }
                 val iconDrawable = stopIconCache.getOrPut(cacheKey) {
                     if (stop.isTrainStation) {
                         createTrainStationMarker(
                             context = context,
                             isSelected = isSelected,
-                            isDarkMode = isDarkMode
+                            isDarkMode = isDarkMode,
+                            isClosed = isClosed
                         )
                     } else {
                         createDirectionalStopMarker(
@@ -209,7 +239,8 @@ fun OsmTransitMapView(
                             stopLetter = stop.stopLetter,
                             bearingDegrees = stop.bearingDegrees,
                             isSelected = isSelected,
-                            isDarkMode = isDarkMode
+                            isDarkMode = isDarkMode,
+                            isClosed = isClosed
                         )
                     }
                 }
@@ -279,7 +310,8 @@ private fun createDirectionalStopMarker(
     stopLetter: String?,
     bearingDegrees: Float?,
     isSelected: Boolean,
-    isDarkMode: Boolean
+    isDarkMode: Boolean,
+    isClosed: Boolean = false
 ): BitmapDrawable {
     val sizePx = if (isSelected) 112 else 88
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -323,7 +355,7 @@ private fun createDirectionalStopMarker(
             close()
         }
         val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = AndroidColor.WHITE
+            color = if (isClosed) AndroidColor.parseColor("#EF4444") else AndroidColor.WHITE
             style = Paint.Style.FILL
         }
         canvas.drawPath(arrowBorderPath, whitePaint)
@@ -342,9 +374,9 @@ private fun createDirectionalStopMarker(
         canvas.restore()
     }
 
-    // Crisp white outer ring
+    // Crisp outer ring (red when stop is closed)
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.WHITE
+        color = if (isClosed) AndroidColor.parseColor("#EF4444") else AndroidColor.WHITE
         style = Paint.Style.FILL
     }
     canvas.drawCircle(center, center, badgeRadius + 4f, borderPaint)
@@ -385,7 +417,8 @@ private fun createDirectionalStopMarker(
 private fun createTrainStationMarker(
     context: Context,
     isSelected: Boolean,
-    isDarkMode: Boolean
+    isDarkMode: Boolean,
+    isClosed: Boolean = false
 ): BitmapDrawable {
     val sizePx = if (isSelected) 96 else 74
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
@@ -417,7 +450,9 @@ private fun createTrainStationMarker(
         )
     }
 
-    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE }
+    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isClosed) AndroidColor.parseColor("#EF4444") else AndroidColor.WHITE
+    }
     canvas.drawRoundRect(
         center - half - 4f, center - half - 4f,
         center + half + 4f, center + half + 4f,

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buslivetimes.app.R
 import com.buslivetimes.app.data.AppPreferences
+import com.buslivetimes.app.data.BusArrivalAlertManager
 import com.buslivetimes.app.data.GitHubReleaseInfo
 import com.buslivetimes.app.data.GitHubUpdateChecker
 import com.buslivetimes.app.ui.components.LivePulseDot
@@ -73,6 +74,15 @@ fun OptionsScreen(
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
     onToggleShowSmsShortcut: () -> Unit = {},
+    onToggleShowLeaveNow: () -> Unit = {},
+    onToggleShowClosureBadges: () -> Unit = {},
+    onToggleShowLiveScheduledBadge: () -> Unit = {},
+    onToggleOfflineCacheEnabled: () -> Unit = {},
+    onToggleShowShelterIndicator: () -> Unit = {},
+    onToggleLargerAccessibleText: () -> Unit = {},
+    onToggleWeeklyUpdateCheck: () -> Unit = {},
+    onClearOfflineCache: () -> Unit = {},
+    onUpdateBadgeChanged: (String?) -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
     onSaveRttCredentials: (String, String) -> Unit = { _, _ -> },
@@ -95,6 +105,7 @@ fun OptionsScreen(
     var downloadProgress by remember { mutableIntStateOf(0) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var availableRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var maintenanceStatus by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -138,35 +149,48 @@ fun OptionsScreen(
                     )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Horizon Travel Times",
-                            color = colors.textPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            StatusChip(
-                                text = "v$currentVersionName • Build $currentVersionCode",
-                                bg = colors.cardElevated,
-                                fg = colors.textSecondary,
-                                border = colors.cardBorder
+                            Text(
+                                text = "Horizon",
+                                color = colors.textPrimary,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
                             )
-                            StatusChip(
-                                text = uiState.userGpsLocation?.let {
-                                    "GPS ±${it.accuracyMeters.roundToInt()}m"
-                                } ?: if (uiState.hasLocationPermission) "Acquiring…" else "No GPS",
-                                bg = if (uiState.userGpsLocation != null) colors.chipSelectedBg else colors.cardElevated,
-                                fg = if (uiState.userGpsLocation != null) colors.livePositive else colors.delayWarning,
-                                border = if (uiState.userGpsLocation != null) colors.chipSelectedBorder else colors.cardBorder,
-                                leadingDot = true
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xFF2DD4BF),
+                                                Color(0xFF818CF8),
+                                                Color(0xFFE879F9)
+                                            )
+                                        )
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "v$currentVersionName",
+                                    color = Color(0xFF0A0F1E),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Travel Times",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -192,40 +216,57 @@ fun OptionsScreen(
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThemeSwatchTile(
-                        title = "Horizon",
-                        subtitle = "Default",
-                        bgColor = Color(0xFF0A0F1E),
-                        accentA = Color(0xFF34D399),
-                        accentB = Color(0xFF38BDF8),
-                        selected = uiState.themeMode == AppThemeMode.HORIZON,
-                        onClick = { onSelectThemeMode(AppThemeMode.HORIZON) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ThemeSwatchTile(
-                        title = "Light",
-                        subtitle = "Bright",
-                        bgColor = Color(0xFFF8FAFC),
-                        accentA = Color(0xFF059669),
-                        accentB = Color(0xFF2563EB),
-                        selected = uiState.themeMode == AppThemeMode.LIGHT,
-                        onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ThemeSwatchTile(
-                        title = "OLED Dark",
-                        subtitle = "Pure Black",
-                        bgColor = Color(0xFF050807),
-                        accentA = Color(0xFF34D399),
-                        accentB = Color(0xFF6366F1),
-                        selected = uiState.themeMode == AppThemeMode.OLED_DARK,
-                        onClick = { onSelectThemeMode(AppThemeMode.OLED_DARK) },
-                        modifier = Modifier.weight(1f)
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ThemeSwatchTile(
+                            title = "Horizon",
+                            subtitle = "Default",
+                            bgColor = Color(0xFF0A0F1E),
+                            accentA = Color(0xFF34D399),
+                            accentB = Color(0xFF38BDF8),
+                            selected = uiState.themeMode == AppThemeMode.HORIZON,
+                            onClick = { onSelectThemeMode(AppThemeMode.HORIZON) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ThemeSwatchTile(
+                            title = "Aurora",
+                            subtitle = "Teal • Pink",
+                            bgColor = Color(0xFF0B0A16),
+                            accentA = Color(0xFF2DD4BF),
+                            accentB = Color(0xFFE879F9),
+                            selected = uiState.themeMode == AppThemeMode.AURORA,
+                            onClick = { onSelectThemeMode(AppThemeMode.AURORA) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ThemeSwatchTile(
+                            title = "Light",
+                            subtitle = "Bright",
+                            bgColor = Color(0xFFF8FAFC),
+                            accentA = Color(0xFF059669),
+                            accentB = Color(0xFF2563EB),
+                            selected = uiState.themeMode == AppThemeMode.LIGHT,
+                            onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ThemeSwatchTile(
+                            title = "OLED Dark",
+                            subtitle = "Pure Black",
+                            bgColor = Color(0xFF050807),
+                            accentA = Color(0xFF34D399),
+                            accentB = Color(0xFF6366F1),
+                            selected = uiState.themeMode == AppThemeMode.OLED_DARK,
+                            onClick = { onSelectThemeMode(AppThemeMode.OLED_DARK) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -270,6 +311,78 @@ fun OptionsScreen(
                 onCheckedChange = { onToggleShowSmsShortcut() },
                 activeTrackColor = Color(0xFF38BDF8),
                 activeThumbColor = Color(0xFF061B2B)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.MyLocation,
+                iconTint = if (uiState.showLeaveNow) Color(0xFF34D399) else colors.textSecondary,
+                iconBg = if (uiState.showLeaveNow) Color(0x2034D399) else colors.cardElevated,
+                title = "Leave Now Countdown",
+                subtitle = "Combine walk time with live ETA to show when to set off",
+                checked = uiState.showLeaveNow,
+                onCheckedChange = { onToggleShowLeaveNow() },
+                activeTrackColor = Color(0xFF34D399),
+                activeThumbColor = Color(0xFF062018)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.Refresh,
+                iconTint = if (uiState.showClosureBadges) Color(0xFFF59E0B) else colors.textSecondary,
+                iconBg = if (uiState.showClosureBadges) Color(0x22F59E0B) else colors.cardElevated,
+                title = "Stop Closure & Alert Badges",
+                subtitle = "Show CLOSED / ALERT badges and notices on disrupted stops",
+                checked = uiState.showClosureBadges,
+                onCheckedChange = { onToggleShowClosureBadges() },
+                activeTrackColor = Color(0xFFF59E0B),
+                activeThumbColor = Color(0xFF231600)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.Bus,
+                iconTint = if (uiState.showLiveScheduledBadge) Color(0xFF10B981) else colors.textSecondary,
+                iconBg = if (uiState.showLiveScheduledBadge) Color(0x2210B981) else colors.cardElevated,
+                title = "Live vs. Scheduled Badge",
+                subtitle = "Label each arrival as LIVE or SCHED to avoid confusion",
+                checked = uiState.showLiveScheduledBadge,
+                onCheckedChange = { onToggleShowLiveScheduledBadge() },
+                activeTrackColor = Color(0xFF10B981),
+                activeThumbColor = Color(0xFF052016)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.BookmarkFilled,
+                iconTint = if (uiState.offlineCacheEnabled) Color(0xFF38BDF8) else colors.textSecondary,
+                iconBg = if (uiState.offlineCacheEnabled) Color(0x2038BDF8) else colors.cardElevated,
+                title = "Offline Stop & Times Cache",
+                subtitle = "Keep last-fetched stops and arrivals available without signal",
+                checked = uiState.offlineCacheEnabled,
+                onCheckedChange = { onToggleOfflineCacheEnabled() },
+                activeTrackColor = Color(0xFF38BDF8),
+                activeThumbColor = Color(0xFF061B2B)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.Map,
+                iconTint = if (uiState.showShelterIndicator) Color(0xFF2DD4BF) else colors.textSecondary,
+                iconBg = if (uiState.showShelterIndicator) Color(0x202DD4BF) else colors.cardElevated,
+                title = "Shelter / Rain Cue",
+                subtitle = "Highlight sheltered vs. open-air stops when OSM data is available",
+                checked = uiState.showShelterIndicator,
+                onCheckedChange = { onToggleShowShelterIndicator() },
+                activeTrackColor = Color(0xFF2DD4BF),
+                activeThumbColor = Color(0xFF06201C)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.Wheelchair,
+                iconTint = if (uiState.largerAccessibleText) Color(0xFF818CF8) else colors.textSecondary,
+                iconBg = if (uiState.largerAccessibleText) Color(0x22818CF8) else colors.cardElevated,
+                title = "Larger Accessible Text",
+                subtitle = "Boost in-app text size (+15%) alongside system font scaling",
+                checked = uiState.largerAccessibleText,
+                onCheckedChange = { onToggleLargerAccessibleText() },
+                activeTrackColor = Color(0xFF818CF8),
+                activeThumbColor = Color.White
             )
         }
 
@@ -631,8 +744,10 @@ fun OptionsScreen(
                                 if (GitHubUpdateChecker.isNewerVersion(release.versionClean, currentVersionName)) {
                                     availableRelease = release
                                     updateStatusText = "Update available: ${release.tagName}"
+                                    onUpdateBadgeChanged(release.tagName)
                                 } else {
                                     updateStatusText = "You're up to date (latest: ${release.tagName})"
+                                    onUpdateBadgeChanged(null)
                                 }
                             }.onFailure { err ->
                                 updateStatusText = "Could not check GitHub: ${err.message ?: "network error"}"
@@ -735,6 +850,97 @@ fun OptionsScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
                 CardHairline()
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Weekly Update Check",
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Quietly show a dot on Options when a new release is out",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = uiState.weeklyUpdateCheckEnabled,
+                        onCheckedChange = { onToggleWeeklyUpdateCheck() },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = colors.livePositive,
+                            checkedThumbColor = Color(0xFF062018)
+                        )
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val ok = BusArrivalAlertManager.sendTestAlert(context)
+                            maintenanceStatus = if (ok) {
+                                "Test notification sent"
+                            } else {
+                                "Notification permission is off — enable it in Android Settings"
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.cardElevated,
+                            contentColor = colors.textPrimary
+                        )
+                    ) {
+                        Text(
+                            text = "Test Alert",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            onClearOfflineCache()
+                            maintenanceStatus = "Offline stop & times cache cleared"
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.cardElevated,
+                            contentColor = colors.textPrimary
+                        )
+                    ) {
+                        Text(
+                            text = "Clear Cache",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (maintenanceStatus != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = maintenanceStatus!!,
+                        color = colors.livePositive,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 InfoRow(
                     label = "Nearby Stops Loaded",
