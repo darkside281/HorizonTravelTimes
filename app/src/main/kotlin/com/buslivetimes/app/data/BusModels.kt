@@ -178,10 +178,10 @@ data class BusArrival(
     val isTrain: Boolean = false
 ) {
     val isDue: Boolean
-        get() = etaSeconds <= 45
+        get() = etaSeconds <= 60
 
     val etaMinutes: Int
-        get() = ((etaSeconds + 59) / 60).coerceAtLeast(0)
+        get() = (etaSeconds / 60).coerceAtLeast(0)
 
     val etaLabel: String
         get() = if (isDue) "DUE" else "$etaMinutes min"

@@ -863,16 +863,26 @@ class TransitViewModel : ViewModel() {
                     } else {
                         freshArrivals
                     }
-                    val merged = if (replaceAll) {
+                    val baseMerged = if (replaceAll) {
                         chosenForStop
                     } else {
                         val others = state.arrivals.filter { it.stopId != stop.id && !it.id.startsWith("a") }
                         (others + chosenForStop).sortedBy { it.etaSeconds }
                     }
+                    // Never drop the arrival currently open in BusDetailScreen / LiveJourneyDialog
+                    // when the bus passes the boarding stop — otherwise Live Journey closes mid-trip!
+                    val activeDetailItem = state.detailArrivalId?.let { activeId ->
+                        state.arrivals.firstOrNull { it.id == activeId }
+                    }
+                    val merged = if (activeDetailItem != null && baseMerged.none { it.id == activeDetailItem.id }) {
+                        baseMerged + activeDetailItem
+                    } else {
+                        baseMerged
+                    }
                     state.copy(
                         arrivals = merged,
                         trackedArrivalId = state.trackedArrivalId?.takeIf { id -> merged.any { it.id == id } },
-                        detailArrivalId = state.detailArrivalId?.takeIf { id -> merged.any { it.id == id } },
+                        detailArrivalId = state.detailArrivalId,
                         isRefreshingArrivals = false,
                         lastUpdatedSecondsAgo = 0,
                         stopsErrorMessage = null

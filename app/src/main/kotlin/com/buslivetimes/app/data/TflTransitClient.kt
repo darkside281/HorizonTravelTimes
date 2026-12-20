@@ -525,7 +525,9 @@ object TflTransitClient {
                 } else {
                     rawDestName
                 }
-                val timeToStation = obj.optInt("timeToStation", 120).coerceAtLeast(0)
+                val rawTts = obj.optInt("timeToStation", 120).coerceAtLeast(0)
+                val expectedIso = obj.optString("expectedArrival")
+                val timeToStation = computeSecondsUntilIsoUtc(expectedIso) ?: rawTts
                 val vehicleId = obj.optString("vehicleId").ifBlank { "" }
                 val direction = obj.optString("direction").ifBlank { "inbound" }
                 val currentLocation = obj.optString("currentLocation").ifBlank { "Live GPS • En route" }
@@ -984,14 +986,31 @@ object TflTransitClient {
         else -> null
     }
 
+    private fun computeSecondsUntilIsoUtc(iso: String): Int? {
+        if (iso.isBlank()) return null
+        return runCatching {
+            val trimmed = iso.substringBefore(".").substringBefore("Z")
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.UK).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }
+            val targetMs = fmt.parse(trimmed)?.time ?: return null
+            val diffSec = ((targetMs - System.currentTimeMillis()) / 1000L).toInt()
+            if (diffSec < -120 || diffSec > 7200) return null
+            diffSec.coerceAtLeast(0)
+        }.getOrNull()
+    }
+
     private fun httpGet(urlString: String): String {
         val url = URL(urlString)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 10000
+            useCaches = false
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "BusLiveTimesAndroid/1.0")
+            setRequestProperty("Cache-Control", "no-cache")
+            setRequestProperty("Pragma", "no-cache")
+            setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/1.7")
         }
         try {
             val code = conn.responseCode
