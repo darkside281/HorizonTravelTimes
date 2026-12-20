@@ -1,5 +1,7 @@
 package com.buslivetimes.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,8 +25,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -449,18 +455,64 @@ fun MapExplorerScreen(
                     val stopArrivals = uiState.arrivalsForSelectedStop
                     if (stopArrivals.isEmpty() && selectedStop.isTrainStation) {
                         item {
+                            val context = LocalContext.current
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
                                 color = colors.cardElevated,
                                 border = BorderStroke(1.dp, colors.cardBorder)
                             ) {
-                                Text(
-                                    text = "No live TfL rail departures reported right now. Tube, Overground, Elizabeth line & DLR stations show live countdowns when services are running.",
-                                    color = colors.textSecondary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(14.dp)
-                                )
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = "National Rail live departures aren't included on TfL's free public /Arrivals API (only Tube, Overground, Elizabeth line & DLR).",
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            val url = "https://tfl.gov.uk/national-rail/stop/${selectedStop.id}/"
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                            runCatching { context.startActivity(intent) }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF6366F1),
+                                            contentColor = Color.White
+                                        )
+                                    ) {
+                                        Text(
+                                            text = "Open live departures on TfL",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            val slug = selectedStop.name
+                                                .lowercase()
+                                                .replace(" rail station", "")
+                                                .replace(" station", "")
+                                                .replace(Regex("[^a-z0-9]+"), "-")
+                                                .trim('-')
+                                            val url = "https://www.nationalrail.co.uk/stations/$slug/"
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                            runCatching { context.startActivity(intent) }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, colors.cardBorder)
+                                    ) {
+                                        Text(
+                                            text = "Fallback: Open on National Rail",
+                                            color = colors.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
