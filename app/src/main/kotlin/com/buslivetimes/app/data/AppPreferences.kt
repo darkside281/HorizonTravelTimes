@@ -1,0 +1,159 @@
+package com.buslivetimes.app.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+object AppPreferences {
+    private const val PREFS_NAME = "bus_live_times_prefs"
+    private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_SHOW_LIVE_BUSES = "show_live_buses_on_map"
+    private const val KEY_SHOW_TRAIN_STATIONS = "show_train_stations"
+    private const val KEY_SAVED_STOPS = "saved_stops_json"
+    private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
+
+    fun isDarkModeEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DARK_MODE, false)
+    }
+
+    fun setDarkModeEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DARK_MODE, enabled)
+            .apply()
+    }
+
+    fun isShowLiveBusesEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_LIVE_BUSES, true)
+    }
+
+    fun setShowLiveBusesEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_LIVE_BUSES, enabled)
+            .apply()
+    }
+
+    fun isShowTrainStationsEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SHOW_TRAIN_STATIONS, true)
+    }
+
+    fun setShowTrainStationsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SHOW_TRAIN_STATIONS, enabled)
+            .apply()
+    }
+
+    fun loadSavedStops(context: Context): List<RouteStop> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_STOPS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val routesArr = obj.optJSONArray("servingRoutes")
+                    val routes = buildList {
+                        if (routesArr != null) {
+                            for (j in 0 until routesArr.length()) {
+                                add(routesArr.optString(j))
+                            }
+                        }
+                    }
+                    val facArr = obj.optJSONArray("facilities")
+                    val facilities = buildList {
+                        if (facArr != null) {
+                            for (j in 0 until facArr.length()) {
+                                add(facArr.optString(j))
+                            }
+                        }
+                    }
+                    add(
+                        RouteStop(
+                            id = obj.optString("id"),
+                            name = obj.optString("name"),
+                            bay = obj.optString("bay"),
+                            position = MapPoint(0.5f, 0.5f),
+                            latitude = obj.optDouble("latitude"),
+                            longitude = obj.optDouble("longitude"),
+                            isNearby = obj.optBoolean("isNearby"),
+                            stopCode = obj.optString("stopCode"),
+                            stopLetter = obj.optString("stopLetter").takeIf { it.isNotBlank() },
+                            bearingDegrees = if (obj.has("bearingDegrees")) obj.optDouble("bearingDegrees").toFloat() else null,
+                            streetHint = obj.optString("streetHint"),
+                            distanceMeters = obj.optInt("distanceMeters"),
+                            facilities = facilities.ifEmpty { listOf("TfL Live") },
+                            servingRoutes = routes,
+                            isTrainStation = obj.optBoolean("isTrainStation", false)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveStops(context: Context, stops: List<RouteStop>) {
+        val arr = JSONArray()
+        stops.forEach { stop ->
+            val obj = JSONObject().apply {
+                put("id", stop.id)
+                put("name", stop.name)
+                put("bay", stop.bay)
+                put("latitude", stop.latitude)
+                put("longitude", stop.longitude)
+                put("isNearby", stop.isNearby)
+                put("stopCode", stop.stopCode)
+                put("stopLetter", stop.stopLetter.orEmpty())
+                if (stop.bearingDegrees != null) put("bearingDegrees", stop.bearingDegrees.toDouble())
+                put("streetHint", stop.streetHint)
+                put("distanceMeters", stop.distanceMeters)
+                put("servingRoutes", JSONArray(stop.servingRoutes))
+                put("facilities", JSONArray(stop.facilities))
+                put("isTrainStation", stop.isTrainStation)
+            }
+            arr.put(obj)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_STOPS, arr.toString())
+            .apply()
+    }
+
+    fun loadSelectedRoutesByStop(context: Context): Map<String, Set<String>> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SELECTED_ROUTES_BY_STOP, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = mutableMapOf<String, Set<String>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val stopId = keys.next()
+                val arr = root.optJSONArray(stopId) ?: continue
+                val set = mutableSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    val value = arr.optString(i)
+                    if (value.isNotBlank()) set.add(value)
+                }
+                if (set.isNotEmpty()) result[stopId] = set
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveSelectedRoutesByStop(context: Context, map: Map<String, Set<String>>) {
+        val root = JSONObject()
+        map.forEach { (stopId, routes) ->
+            if (routes.isNotEmpty()) {
+                root.put(stopId, JSONArray(routes.toList()))
+            }
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SELECTED_ROUTES_BY_STOP, root.toString())
+            .apply()
+    }
+}

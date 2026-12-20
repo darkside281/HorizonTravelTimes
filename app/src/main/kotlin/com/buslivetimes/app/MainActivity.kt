@@ -1,0 +1,148 @@
+package com.buslivetimes.app
+
+import android.Manifest
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.buslivetimes.app.data.AppPreferences
+import com.buslivetimes.app.data.LocationHelper
+import com.buslivetimes.app.ui.TransitApp
+import com.buslivetimes.app.ui.main.TransitViewModel
+import com.buslivetimes.app.ui.theme.BusLiveTimesTheme
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: TransitViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Restore persisted preferences across restarts and APK updates
+        viewModel.setDarkMode(AppPreferences.isDarkModeEnabled(this))
+        viewModel.setShowLiveBusesOnMap(AppPreferences.isShowLiveBusesEnabled(this))
+        viewModel.setShowTrainStations(AppPreferences.isShowTrainStationsEnabled(this))
+        viewModel.setSavedStops(AppPreferences.loadSavedStops(this))
+        viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(this))
+
+        enableEdgeToEdge()
+        setContent {
+            val context = LocalContext.current
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            val permissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { permissions ->
+                val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                    permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                viewModel.updateLocationPermission(granted)
+                if (granted) {
+                    LocationHelper.getLastKnownLocation(context)?.let(viewModel::updateUserLocation)
+                }
+            }
+
+            // Check existing permission on launch & start live GPS updates when permitted
+            LaunchedEffect(Unit) {
+                val granted = LocationHelper.hasLocationPermission(context)
+                viewModel.updateLocationPermission(granted)
+                if (granted) {
+                    LocationHelper.getLastKnownLocation(context)?.let(viewModel::updateUserLocation)
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            }
+
+            DisposableEffect(uiState.hasLocationPermission) {
+                val stopUpdates = if (uiState.hasLocationPermission) {
+                    LocationHelper.startLocationUpdates(context, viewModel::updateUserLocation)
+                } else {
+                    {}
+                }
+                onDispose { stopUpdates() }
+            }
+
+            LaunchedEffect(uiState.isDarkMode) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (uiState.isDarkMode) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (uiState.isDarkMode) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+            }
+
+            BusLiveTimesTheme(darkTheme = uiState.isDarkMode) {
+                TransitApp(
+                    uiState = uiState,
+                    onSelectTab = viewModel::selectTab,
+                    onSearchChange = viewModel::updateSearchQuery,
+                    onToggleDarkMode = {
+                        val enabled = viewModel.toggleDarkMode()
+                        AppPreferences.setDarkModeEnabled(context, enabled)
+                    },
+                    onSelectStop = viewModel::selectStop,
+                    onSelectFilter = viewModel::selectFilter,
+                    onToggleSave = viewModel::toggleSaved,
+                    onToggleTrack = viewModel::toggleTrackBus,
+                    onOpenDetail = viewModel::openDetail,
+                    onCloseDetail = viewModel::closeDetail,
+                    onRequestLocation = {
+                        if (LocationHelper.hasLocationPermission(context)) {
+                            viewModel.updateLocationPermission(true)
+                            val loc = LocationHelper.getLastKnownLocation(context)
+                            if (loc != null) {
+                                viewModel.updateUserLocation(loc, forceRefresh = true)
+                            } else {
+                                viewModel.requestRecenterMap()
+                            }
+                        } else {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    onManualRefresh = viewModel::manualRefreshSelectedStop,
+                    onToggleSaveStop = { stop ->
+                        val updated = viewModel.toggleSaveStop(stop)
+                        AppPreferences.saveStops(context, updated)
+                    },
+                    onOpenSavedStopOnMap = viewModel::openSavedStopOnMap,
+                    onToggleShowLiveBuses = {
+                        val enabled = viewModel.toggleShowLiveBusesOnMap()
+                        AppPreferences.setShowLiveBusesEnabled(context, enabled)
+                    },
+                    onToggleShowTrainStations = {
+                        val enabled = viewModel.toggleShowTrainStations()
+                        AppPreferences.setShowTrainStationsEnabled(context, enabled)
+                    },
+                    onToggleRouteFilter = { routeNum ->
+                        val updated = viewModel.toggleRouteForSelectedStop(routeNum)
+                        AppPreferences.saveSelectedRoutesByStop(context, updated)
+                    }
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,460 @@
+package com.buslivetimes.app.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.buslivetimes.app.data.GeoCoord
+import com.buslivetimes.app.data.LiveBusMarker
+import com.buslivetimes.app.data.RouteStop
+import com.buslivetimes.app.data.UserGpsLocation
+import com.buslivetimes.app.ui.theme.TransitTheme
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+
+private val darkMapColorMatrix = ColorMatrix(
+    floatArrayOf(
+        -0.88f, 0f, 0f, 0f, 226f,
+        0f, -0.84f, 0f, 0f, 224f,
+        0f, 0f, -0.78f, 0f, 222f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
+@Composable
+fun OsmTransitMapView(
+    stops: List<RouteStop>,
+    selectedStopId: String,
+    userLocation: UserGpsLocation?,
+    isDarkMode: Boolean,
+    recenterTrigger: Int,
+    showLiveBuses: Boolean = false,
+    liveBusMarkers: List<LiveBusMarker> = emptyList(),
+    routePolyline: List<GeoCoord> = emptyList(),
+    onSelectStop: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isPreview = LocalInspectionMode.current
+    val colors = TransitTheme.colors
+
+    if (isPreview) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(colors.mapLand),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Live OpenStreetMap View",
+                color = colors.textSecondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val mapView = remember {
+        Configuration.getInstance().apply {
+            userAgentValue = context.packageName
+            load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+        }
+        MapView(context).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            controller.setZoom(16.0)
+            val initial = userLocation?.let { GeoPoint(it.latitude, it.longitude) }
+                ?: GeoPoint(51.4712, 0.1652)
+            controller.setCenter(initial)
+        }
+    }
+
+    DisposableEffect(mapView) {
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onDetach()
+        }
+    }
+
+    // ONLY recenter when recenterTrigger explicitly changes (initial fix or Locate Me tap),
+    // never on background GPS jitter so the user's zoom & pan stay untouched!
+    LaunchedEffect(recenterTrigger) {
+        val loc = userLocation ?: return@LaunchedEffect
+        val target = GeoPoint(loc.latitude, loc.longitude)
+        val keepZoom = mapView.zoomLevelDouble.coerceAtLeast(15.8)
+        mapView.controller.animateTo(target, keepZoom, 350L)
+    }
+
+    AndroidView(
+        factory = { mapView },
+        modifier = modifier.fillMaxSize(),
+        update = { view ->
+            view.overlayManager.tilesOverlay.setColorFilter(
+                if (isDarkMode) ColorMatrixColorFilter(darkMapColorMatrix) else null
+            )
+
+            view.overlays.clear()
+
+            // Optional real TfL route polyline overlay when live buses are enabled
+            if (showLiveBuses && routePolyline.size >= 2) {
+                val poly = Polyline(view).apply {
+                    setPoints(routePolyline.map { GeoPoint(it.latitude, it.longitude) })
+                    outlinePaint.color = if (isDarkMode) {
+                        AndroidColor.parseColor("#34D399")
+                    } else {
+                        AndroidColor.parseColor("#2563EB")
+                    }
+                    outlinePaint.alpha = if (isDarkMode) 170 else 150
+                    outlinePaint.strokeWidth = 8f
+                }
+                view.overlays.add(poly)
+            }
+
+            // Directional bus stop markers with stop letter inside
+            stops.forEach { stop ->
+                val isSelected = stop.id == selectedStopId
+                val marker = Marker(view).apply {
+                    position = GeoPoint(stop.latitude, stop.longitude)
+                    title = stop.name
+                    snippet = "${stop.bay} • ${stop.distanceMeters} m"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = if (stop.isTrainStation) {
+                        createTrainStationMarker(
+                            context = context,
+                            isSelected = isSelected,
+                            isDarkMode = isDarkMode
+                        )
+                    } else {
+                        createDirectionalStopMarker(
+                            context = context,
+                            stopLetter = stop.stopLetter,
+                            bearingDegrees = stop.bearingDegrees,
+                            isSelected = isSelected,
+                            isDarkMode = isDarkMode
+                        )
+                    }
+                    setOnMarkerClickListener { _, _ ->
+                        onSelectStop(stop.id)
+                        // Preserve user's current zoom level when selecting a stop
+                        view.controller.animateTo(position, view.zoomLevelDouble, 250L)
+                        true
+                    }
+                }
+                view.overlays.add(marker)
+            }
+
+            // Optional live approaching bus markers on the map
+            if (showLiveBuses) {
+                liveBusMarkers.forEach { bus ->
+                    val busMarker = Marker(view).apply {
+                        position = GeoPoint(bus.latitude, bus.longitude)
+                        title = "Route ${bus.routeNumber} → ${bus.destination}"
+                        snippet = "Est. ${bus.etaMinutes} min away"
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = createLiveBusMarkerDrawable(
+                            context = context,
+                            routeNumber = bus.routeNumber,
+                            etaMinutes = bus.etaMinutes,
+                            bearingDegrees = bus.bearingDegrees,
+                            isDarkMode = isDarkMode
+                        )
+                        setOnMarkerClickListener { _, _ -> false }
+                    }
+                    view.overlays.add(busMarker)
+                }
+            }
+
+            // Real user GPS blue dot marker on top
+            if (userLocation != null) {
+                val gpsMarker = Marker(view).apply {
+                    position = GeoPoint(userLocation.latitude, userLocation.longitude)
+                    title = "You are here"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = createUserGpsDrawable(context)
+                    setOnMarkerClickListener { _, _ -> true }
+                }
+                view.overlays.add(gpsMarker)
+            }
+
+            view.invalidate()
+        }
+    )
+}
+
+/**
+ * Draws a circular bus stop badge with the stop letter (e.g. "H", "N", "A")
+ * and a sharp directional arrow tip rotated to the bus compass heading.
+ */
+private fun createDirectionalStopMarker(
+    context: Context,
+    stopLetter: String?,
+    bearingDegrees: Float?,
+    isSelected: Boolean,
+    isDarkMode: Boolean
+): BitmapDrawable {
+    val sizePx = if (isSelected) 112 else 88
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = sizePx / 2f
+    val badgeRadius = if (isSelected) 27f else 21f
+
+    val accentColor = when {
+        isSelected && isDarkMode -> AndroidColor.parseColor("#34D399")
+        isSelected -> AndroidColor.parseColor("#0D9488")
+        isDarkMode -> AndroidColor.parseColor("#38BDF8")
+        else -> AndroidColor.parseColor("#DC2626") // Classic TfL bus red in light mode!
+    }
+    val textColor = if (isSelected && isDarkMode) {
+        AndroidColor.parseColor("#042218")
+    } else {
+        AndroidColor.WHITE
+    }
+
+    // Subtle selection halo
+    if (isSelected) {
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            alpha = 65
+        }
+        canvas.drawCircle(center, center, badgeRadius + 14f, haloPaint)
+    }
+
+    // Directional arrow pointer showing bus travel heading (0° = North / up)
+    if (bearingDegrees != null) {
+        canvas.save()
+        canvas.rotate(bearingDegrees, center, center)
+        val tipY = center - badgeRadius - (if (isSelected) 20f else 16f)
+        val baseY = center - badgeRadius + 5f
+        val halfW = if (isSelected) 12f else 9.5f
+
+        val arrowBorderPath = Path().apply {
+            moveTo(center, tipY - 3f)
+            lineTo(center - halfW - 3f, baseY)
+            lineTo(center + halfW + 3f, baseY)
+            close()
+        }
+        val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(arrowBorderPath, whitePaint)
+
+        val arrowPath = Path().apply {
+            moveTo(center, tipY)
+            lineTo(center - halfW, baseY)
+            lineTo(center + halfW, baseY)
+            close()
+        }
+        val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(arrowPath, arrowPaint)
+        canvas.restore()
+    }
+
+    // Crisp white outer ring
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(center, center, badgeRadius + 4f, borderPaint)
+
+    // Colored stop circle
+    val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        style = Paint.Style.FILL
+    }
+    canvas.drawCircle(center, center, badgeRadius, circlePaint)
+
+    // Stop letter label centered inside the pin
+    val label = stopLetter?.take(3)?.uppercase().orEmpty()
+    if (label.isNotEmpty()) {
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = when {
+                label.length == 1 && isSelected -> 28f
+                label.length == 1 -> 22f
+                label.length == 2 && isSelected -> 21f
+                label.length == 2 -> 17f
+                isSelected -> 16f
+                else -> 13f
+            }
+        }
+        val textY = center - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(label, center, textY, textPaint)
+    } else {
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = textColor }
+        canvas.drawCircle(center, center, if (isSelected) 6f else 4.5f, dotPaint)
+    }
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createTrainStationMarker(
+    context: Context,
+    isSelected: Boolean,
+    isDarkMode: Boolean
+): BitmapDrawable {
+    val sizePx = if (isSelected) 96 else 74
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = sizePx / 2f
+    val half = if (isSelected) 27f else 21f
+
+    val accentColor = when {
+        isSelected && isDarkMode -> AndroidColor.parseColor("#A78BFA")
+        isSelected -> AndroidColor.parseColor("#4F46E5")
+        isDarkMode -> AndroidColor.parseColor("#818CF8")
+        else -> AndroidColor.parseColor("#6366F1")
+    }
+    val textColor = if (isSelected && isDarkMode) {
+        AndroidColor.parseColor("#0F172A")
+    } else {
+        AndroidColor.WHITE
+    }
+
+    if (isSelected) {
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            alpha = 65
+        }
+        canvas.drawRoundRect(
+            center - half - 10f, center - half - 10f,
+            center + half + 10f, center + half + 10f,
+            20f, 20f, haloPaint
+        )
+    }
+
+    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE }
+    canvas.drawRoundRect(
+        center - half - 4f, center - half - 4f,
+        center + half + 4f, center + half + 4f,
+        16f, 16f, whitePaint
+    )
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+    canvas.drawRoundRect(
+        center - half, center - half,
+        center + half, center + half,
+        12f, 12f, bgPaint
+    )
+
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = textColor
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = if (isSelected) 28f else 22f
+    }
+    val textY = center - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText("T", center, textY, textPaint)
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createLiveBusMarkerDrawable(
+    context: Context,
+    routeNumber: String,
+    etaMinutes: Int,
+    bearingDegrees: Float,
+    isDarkMode: Boolean
+): BitmapDrawable {
+    val widthPx = 152
+    val heightPx = 68
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val pillColor = if (isDarkMode) {
+        AndroidColor.parseColor("#34D399")
+    } else {
+        AndroidColor.parseColor("#1D4ED8")
+    }
+    val textColor = if (isDarkMode) {
+        AndroidColor.parseColor("#042218")
+    } else {
+        AndroidColor.WHITE
+    }
+
+    // Soft glow behind the live bus badge
+    val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = pillColor
+        alpha = 70
+    }
+    canvas.drawRoundRect(0f, 2f, widthPx.toFloat(), heightPx - 2f, 32f, 32f, glowPaint)
+
+    // Crisp white border
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE }
+    canvas.drawRoundRect(8f, 10f, widthPx - 8f, heightPx - 10f, 24f, 24f, borderPaint)
+
+    // Core route badge pill
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pillColor }
+    canvas.drawRoundRect(12f, 14f, widthPx - 12f, heightPx - 14f, 20f, 20f, bgPaint)
+
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = textColor
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textSize = 24f
+    }
+    val label = if (etaMinutes <= 1) "$routeNumber • DUE" else "$routeNumber • ${etaMinutes}m"
+    val textY = (heightPx / 2f) - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(label, widthPx / 2f, textY, textPaint)
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+private fun createUserGpsDrawable(context: Context): BitmapDrawable {
+    val sizePx = 68
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = sizePx / 2f
+
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#2563EB")
+        alpha = 55
+    }
+    canvas.drawCircle(center, center, 30f, haloPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+    }
+    canvas.drawCircle(center, center, 16f, borderPaint)
+
+    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.parseColor("#2563EB")
+    }
+    canvas.drawCircle(center, center, 11f, corePaint)
+
+    return BitmapDrawable(context.resources, bitmap)
+}

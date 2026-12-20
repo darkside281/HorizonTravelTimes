@@ -1,0 +1,566 @@
+package com.buslivetimes.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.buslivetimes.app.data.LocationHelper
+import com.buslivetimes.app.ui.components.LivePulseDot
+import com.buslivetimes.app.ui.components.MapArrivalCard
+import com.buslivetimes.app.ui.components.OsmTransitMapView
+import com.buslivetimes.app.ui.components.TransitIcons
+import com.buslivetimes.app.ui.components.UpcomingStopsDialog
+import com.buslivetimes.app.ui.main.TransitUiState
+import com.buslivetimes.app.ui.theme.TransitTheme
+import kotlin.math.roundToInt
+
+@Composable
+fun MapExplorerScreen(
+    uiState: TransitUiState,
+    onSearchChange: (String) -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onSelectStop: (String) -> Unit,
+    onOpenDetail: (String) -> Unit,
+    onOpenBoardView: () -> Unit,
+    onToggleSaveStop: () -> Unit,
+    onRequestLocation: () -> Unit,
+    onManualRefresh: () -> Unit = {},
+    onToggleRouteFilter: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val colors = TransitTheme.colors
+    var sheetExpanded by remember { mutableStateOf(false) }
+    var showUpcomingStopsPopup by remember { mutableStateOf(false) }
+    val selectedStop = uiState.selectedStop
+
+    if (showUpcomingStopsPopup) {
+        UpcomingStopsDialog(
+            stop = selectedStop,
+            onDismiss = { showUpcomingStopsPopup = false }
+        )
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Real interactive OpenStreetMap centered on your GPS location
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(if (sheetExpanded) 0.42f else 0.54f)
+        ) {
+            OsmTransitMapView(
+                stops = uiState.stops,
+                selectedStopId = uiState.selectedStopId,
+                userLocation = uiState.userGpsLocation,
+                isDarkMode = uiState.isDarkMode,
+                recenterTrigger = uiState.mapRecenterTrigger,
+                showLiveBuses = uiState.showLiveBusesOnMap,
+                liveBusMarkers = uiState.liveBusMarkers,
+                routePolyline = uiState.activeRoutePolyline,
+                onSelectStop = onSelectStop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Floating GPS + Nearby Stops status pill directly below the search bar
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, top = 70.dp)
+                    .clickable(onClick = onRequestLocation),
+                shape = RoundedCornerShape(999.dp),
+                color = colors.cardSurface.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, colors.cardBorder),
+                shadowElevation = if (colors.isDark) 0.dp else 3.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LivePulseDot(
+                        color = when {
+                            uiState.isLoadingNearbyStops -> colors.delayWarning
+                            uiState.userGpsLocation != null -> Color(0xFF2563EB)
+                            else -> colors.delayWarning
+                        },
+                        sizeDp = 7
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            uiState.isLoadingNearbyStops -> "Finding stops near you…"
+                            uiState.userGpsLocation != null && uiState.hasRealStopsLoaded -> {
+                                val count = uiState.stops.size
+                                "GPS ±${uiState.userGpsLocation.accuracyMeters.roundToInt()}m • $count real stops nearby"
+                            }
+                            uiState.userGpsLocation != null -> {
+                                "GPS ±${uiState.userGpsLocation.accuracyMeters.roundToInt()}m • Loading stops…"
+                            }
+                            uiState.hasLocationPermission -> "Acquiring GPS…"
+                            else -> "Tap to enable GPS"
+                        },
+                        color = colors.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            // Floating Locate Me & Refresh Nearby Stops button
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 36.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRequestLocation),
+                shape = CircleShape,
+                color = colors.cardSurface,
+                border = BorderStroke(1.dp, colors.cardBorder),
+                shadowElevation = if (colors.isDark) 0.dp else 6.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = TransitIcons.MyLocation,
+                        contentDescription = "Center on my GPS location",
+                        tint = if (uiState.userGpsLocation != null) Color(0xFF2563EB) else colors.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Floating translucent search bar + instant Light / Dark toggle
+        FloatingSearchHeader(
+            query = uiState.searchQuery,
+            onQueryChange = onSearchChange,
+            isDarkMode = uiState.isDarkMode,
+            onToggleDarkMode = onToggleDarkMode,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+
+        // Bottom sheet: Nearest Stops switcher + Selected Stop Details + Live Arrivals
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(if (sheetExpanded) 0.66f else 0.51f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            color = colors.cardSurface,
+            shadowElevation = if (colors.isDark) 0.dp else 12.dp,
+            border = if (colors.isDark) BorderStroke(1.dp, colors.cardBorder) else null
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Grab handle — tap to expand/collapse
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { sheetExpanded = !sheetExpanded }
+                        .padding(top = 10.dp, bottom = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.cardBorder)
+                    )
+                }
+
+                // Horizontal quick-switcher of nearest stops sorted by live GPS distance
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(uiState.stops.take(10), key = { it.id }) { stop ->
+                        val selected = stop.id == uiState.selectedStopId
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onSelectStop(stop.id) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) colors.chipSelectedBg else colors.cardElevated,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) colors.chipSelectedBorder else colors.cardBorder
+                            )
+                        ) {
+                            Text(
+                                text = "${stop.name.take(16)} • ${stop.distanceMeters}m",
+                                color = if (selected) colors.chipSelectedText else colors.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Selected Stop header row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showUpcomingStopsPopup = true }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${selectedStop.name} — ${selectedStop.bay}",
+                            color = colors.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Stop #${selectedStop.stopCode} • ${selectedStop.streetHint} • Tap for stops",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.clickable(onClick = onOpenBoardView),
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.chipSelectedBg,
+                        border = BorderStroke(1.dp, colors.chipSelectedBorder.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = TransitIcons.ClockBoard,
+                                contentDescription = "Open Live Board",
+                                tint = colors.chipSelectedText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Board",
+                                color = colors.chipSelectedText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onManualRefresh,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = TransitIcons.Refresh,
+                            contentDescription = "Refresh live bus times",
+                            tint = if (uiState.isRefreshingArrivals) colors.livePositive else colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onToggleSaveStop,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        val isSaved = uiState.isSelectedStopSaved
+                        Icon(
+                            imageVector = if (isSaved) TransitIcons.BookmarkFilled else TransitIcons.BookmarkOutline,
+                            contentDescription = if (isSaved) "Remove saved stop" else "Save stop",
+                            tint = if (isSaved) colors.livePositive else colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Additional Stop Info Card (walk time, facilities, serving routes)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.cardElevated,
+                    border = BorderStroke(1.dp, colors.cardBorder)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = TransitIcons.MyLocation,
+                                    contentDescription = "Distance",
+                                    tint = Color(0xFF2563EB),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = LocationHelper.formatWalkDistance(selectedStop.distanceMeters),
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                val activeFilters = uiState.selectedRoutesForCurrentStop
+                                selectedStop.servingRoutes.take(5).forEach { num ->
+                                    val isSelected = activeFilters.isEmpty() || num.uppercase() in activeFilters
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onToggleRouteFilter(num) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSelected) {
+                                            if (activeFilters.isNotEmpty()) colors.accentCta else colors.chipSelectedBg
+                                        } else {
+                                            colors.cardSurface
+                                        },
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = if (isSelected) {
+                                                if (activeFilters.isNotEmpty()) colors.accentCta else colors.chipSelectedBorder.copy(alpha = 0.5f)
+                                            } else {
+                                                colors.cardBorder
+                                            }
+                                        )
+                                    ) {
+                                        Text(
+                                            text = num,
+                                            color = if (isSelected) {
+                                                if (activeFilters.isNotEmpty()) colors.onAccentCta else colors.chipSelectedText
+                                            } else {
+                                                colors.textSecondary.copy(alpha = 0.65f)
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(selectedStop.facilities) { facility ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = colors.cardSurface,
+                                    border = BorderStroke(0.5.dp, colors.cardBorder)
+                                ) {
+                                    Text(
+                                        text = facility,
+                                        color = colors.textSecondary,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.stopsErrorMessage != null) {
+                    Text(
+                        text = uiState.stopsErrorMessage,
+                        color = colors.delayWarning,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (uiState.isRefreshingArrivals) {
+                                "Refreshing live TfL times…"
+                            } else {
+                                "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
+                            },
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val stopArrivals = uiState.arrivalsForSelectedStop
+                    if (stopArrivals.isEmpty() && selectedStop.isTrainStation) {
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.cardElevated,
+                                border = BorderStroke(1.dp, colors.cardBorder)
+                            ) {
+                                Text(
+                                    text = "No live TfL rail departures reported right now. Tube, Overground, Elizabeth line & DLR stations show live countdowns when services are running.",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(stopArrivals, key = { it.id }) { arrival ->
+                            MapArrivalCard(
+                                arrival = arrival,
+                                isTracked = arrival.id == uiState.trackedArrivalId,
+                                onClick = { onOpenDetail(arrival.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FloatingSearchHeader(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    isDarkMode: Boolean,
+    onToggleDarkMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = TransitTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(999.dp),
+        color = colors.cardSurface.copy(alpha = if (colors.isDark) 0.94f else 0.96f),
+        border = BorderStroke(1.dp, colors.cardBorder),
+        shadowElevation = if (colors.isDark) 0.dp else 6.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = TransitIcons.Search,
+                contentDescription = "Search",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Where to or stop ID?",
+                        color = colors.textSecondary,
+                        fontSize = 15.sp
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    cursorBrush = SolidColor(colors.accentCta),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = TransitIcons.Close,
+                        contentDescription = "Clear search",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleDarkMode),
+                shape = CircleShape,
+                color = colors.cardElevated,
+                border = BorderStroke(1.dp, colors.cardBorder)
+            ) {
+                Box(
+                    modifier = Modifier.size(34.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isDarkMode) TransitIcons.Sun else TransitIcons.Moon,
+                        contentDescription = if (isDarkMode) "Switch to Light Mode" else "Switch to Dark Mode",
+                        tint = if (isDarkMode) colors.delayWarning else colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
