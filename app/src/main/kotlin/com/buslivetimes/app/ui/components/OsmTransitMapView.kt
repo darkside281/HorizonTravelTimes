@@ -114,10 +114,28 @@ fun OsmTransitMapView(
         mapView.controller.animateTo(target, keepZoom, 350L)
     }
 
+    val stopIconCache = remember { mutableMapOf<String, BitmapDrawable>() }
+    val userGpsIcon = remember { createUserGpsDrawable(context) }
+    val lastOverlaySignature = remember { arrayOfNulls<String>(1) }
+
     AndroidView(
         factory = { mapView },
         modifier = modifier.fillMaxSize(),
         update = { view ->
+            val gpsKey = userLocation?.let { "%.4f,%.4f".format(it.latitude, it.longitude) }.orEmpty()
+            val busKey = if (showLiveBuses) {
+                liveBusMarkers.joinToString("|") {
+                    "${it.id}:${"%.4f".format(it.latitude)}:${"%.4f".format(it.longitude)}:${it.etaMinutes}"
+                }
+            } else ""
+            val stopKey = stops.joinToString(",") { it.id }
+            val polyKey = if (showLiveBuses) "${routePolyline.size}" else "0"
+            val signature = "$isDarkMode|$selectedStopId|$stopKey|$gpsKey|$showLiveBuses|$polyKey|$busKey"
+
+            // Skip rebuilding overlays & bitmaps if nothing visible on the map changed!
+            if (lastOverlaySignature[0] == signature) return@AndroidView
+            lastOverlaySignature[0] = signature
+
             view.overlayManager.tilesOverlay.setColorFilter(
                 if (isDarkMode) ColorMatrixColorFilter(darkMapColorMatrix) else null
             )
@@ -139,15 +157,17 @@ fun OsmTransitMapView(
                 view.overlays.add(poly)
             }
 
-            // Directional bus stop markers with stop letter inside
+            // Directional bus stop markers with stop letter inside (cached bitmaps)
             stops.forEach { stop ->
                 val isSelected = stop.id == selectedStopId
-                val marker = Marker(view).apply {
-                    position = GeoPoint(stop.latitude, stop.longitude)
-                    title = stop.name
-                    snippet = "${stop.bay} • ${stop.distanceMeters} m"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = if (stop.isTrainStation) {
+                val bearingBucket = stop.bearingDegrees?.let { (it / 15f).toInt() * 15 }
+                val cacheKey = if (stop.isTrainStation) {
+                    "T|$isSelected|$isDarkMode"
+                } else {
+                    "B|${stop.stopLetter.orEmpty()}|$bearingBucket|$isSelected|$isDarkMode"
+                }
+                val iconDrawable = stopIconCache.getOrPut(cacheKey) {
+                    if (stop.isTrainStation) {
                         createTrainStationMarker(
                             context = context,
                             isSelected = isSelected,
@@ -162,6 +182,13 @@ fun OsmTransitMapView(
                             isDarkMode = isDarkMode
                         )
                     }
+                }
+                val marker = Marker(view).apply {
+                    position = GeoPoint(stop.latitude, stop.longitude)
+                    title = stop.name
+                    snippet = "${stop.bay} • ${stop.distanceMeters} m"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    icon = iconDrawable
                     setOnMarkerClickListener { _, _ ->
                         onSelectStop(stop.id)
                         // Preserve user's current zoom level when selecting a stop
@@ -199,7 +226,7 @@ fun OsmTransitMapView(
                     position = GeoPoint(userLocation.latitude, userLocation.longitude)
                     title = "You are here"
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = createUserGpsDrawable(context)
+                    icon = userGpsIcon
                     setOnMarkerClickListener { _, _ -> true }
                 }
                 view.overlays.add(gpsMarker)

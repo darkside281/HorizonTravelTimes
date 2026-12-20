@@ -14,9 +14,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.buslivetimes.app.data.AppPreferences
 import com.buslivetimes.app.data.LocationHelper
+import com.buslivetimes.app.data.MainTab
 import com.buslivetimes.app.ui.TransitApp
 import com.buslivetimes.app.ui.main.TransitViewModel
 import com.buslivetimes.app.ui.theme.BusLiveTimesTheme
@@ -67,13 +71,44 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            DisposableEffect(uiState.hasLocationPermission) {
-                val stopUpdates = if (uiState.hasLocationPermission) {
-                    LocationHelper.startLocationUpdates(context, viewModel::updateUserLocation)
-                } else {
-                    {}
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> viewModel.setAppForeground(true)
+                        Lifecycle.Event.ON_STOP -> viewModel.setAppForeground(false)
+                        else -> Unit
+                    }
                 }
-                onDispose { stopUpdates() }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            // Battery optimisation: only run GPS updates while on the Map tab & app is visible
+            DisposableEffect(uiState.hasLocationPermission, uiState.selectedTab, lifecycleOwner) {
+                var stopUpdates: () -> Unit = {}
+                val shouldRunGps = uiState.hasLocationPermission && uiState.selectedTab == MainTab.MAP
+                val gpsObserver = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> if (shouldRunGps) {
+                            stopUpdates()
+                            stopUpdates = LocationHelper.startLocationUpdates(context, viewModel::updateUserLocation)
+                        }
+                        Lifecycle.Event.ON_STOP -> {
+                            stopUpdates()
+                            stopUpdates = {}
+                        }
+                        else -> Unit
+                    }
+                }
+                if (shouldRunGps && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    stopUpdates = LocationHelper.startLocationUpdates(context, viewModel::updateUserLocation)
+                }
+                lifecycleOwner.lifecycle.addObserver(gpsObserver)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(gpsObserver)
+                    stopUpdates()
+                }
             }
 
             LaunchedEffect(uiState.isDarkMode) {

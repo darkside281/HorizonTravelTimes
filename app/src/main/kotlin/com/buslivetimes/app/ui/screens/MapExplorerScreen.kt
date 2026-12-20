@@ -383,6 +383,43 @@ fun MapExplorerScreen(
                     }
                 }
 
+                // Stop disruption / closure notice box — ONLY shown when TfL reports an active notice
+                if (uiState.selectedStopNotices.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.delayWarningContainer,
+                        border = BorderStroke(1.dp, colors.delayWarning.copy(alpha = 0.7f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            uiState.selectedStopNotices.forEach { notice ->
+                                Column {
+                                    Text(
+                                        text = notice.category.uppercase(),
+                                        color = colors.delayWarning,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.7.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = notice.description,
+                                        color = colors.textPrimary,
+                                        fontSize = 12.sp,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Additional Stop Info Card (walk time, facilities, serving routes)
                 Surface(
                     modifier = Modifier

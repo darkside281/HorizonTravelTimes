@@ -36,6 +36,11 @@ data class ServiceLineStatus(
     val reason: String? = null
 )
 
+data class StopNotice(
+    val category: String,
+    val description: String
+)
+
 data class StopSearchSuggestion(
     val id: String,
     val name: String,

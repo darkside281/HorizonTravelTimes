@@ -14,6 +14,7 @@ import com.buslivetimes.app.data.OverpassBusStopClient
 import com.buslivetimes.app.data.RouteSequenceData
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.ServiceLineStatus
+import com.buslivetimes.app.data.StopNotice
 import com.buslivetimes.app.data.StopSearchSuggestion
 import com.buslivetimes.app.data.TflTransitClient
 import com.buslivetimes.app.data.TransitSampleData
@@ -61,6 +62,7 @@ data class TransitUiState(
     val mapRecenterTrigger: Int = 0,
     val serviceStatuses: List<ServiceLineStatus> = emptyList(),
     val searchSuggestions: List<StopSearchSuggestion> = emptyList(),
+    val selectedStopNotices: List<StopNotice> = emptyList(),
     val isRefreshingSaved: Boolean = false
 ) {
     val selectedStop: RouteStop
@@ -219,11 +221,21 @@ class TransitViewModel : ViewModel() {
     val uiState: StateFlow<TransitUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    @Volatile
+    private var isAppInForeground: Boolean = true
 
     init {
         startLiveTicker()
         startAutoRefreshPolling()
         refreshServiceStatuses()
+    }
+
+    fun setAppForeground(inForeground: Boolean) {
+        val wasInBackground = !isAppInForeground
+        isAppInForeground = inForeground
+        if (inForeground && wasInBackground && _uiState.value.hasRealStopsLoaded) {
+            manualRefreshSelectedStop()
+        }
     }
 
     fun refreshServiceStatuses() {
@@ -287,6 +299,12 @@ class TransitViewModel : ViewModel() {
         viewModelScope.launch {
             while (true) {
                 delay(1000L)
+                // Battery saver: pause 1s UI ticking when backgrounded or on tabs without countdowns
+                val currentTab = _uiState.value.selectedTab
+                val hasDetailOpen = _uiState.value.detailArrivalId != null
+                if (!isAppInForeground || (!hasDetailOpen && (currentTab == MainTab.PLAN || currentTab == MainTab.OPTIONS))) {
+                    continue
+                }
                 _uiState.update { state ->
                     val updatedArrivals = state.arrivals.map { arrival ->
                         val nextEta = if (state.hasRealStopsLoaded) {
@@ -324,7 +342,8 @@ class TransitViewModel : ViewModel() {
     private fun startAutoRefreshPolling() {
         viewModelScope.launch {
             while (true) {
-                delay(15_000L)
+                delay(30_000L)
+                if (!isAppInForeground) continue
                 val state = _uiState.value
                 if (state.hasRealStopsLoaded && !state.isRefreshingArrivals) {
                     val stopIdsToRefresh = buildSet {
@@ -509,12 +528,23 @@ class TransitViewModel : ViewModel() {
                 trackedArrivalId = keepTracked,
                 activeRoutePolyline = if (keepTracked == null) emptyList() else state.activeRoutePolyline,
                 activeRouteSequence = if (keepTracked == null) null else state.activeRouteSequence,
-                trackedVehicleFix = if (keepTracked == null) null else state.trackedVehicleFix
+                trackedVehicleFix = if (keepTracked == null) null else state.trackedVehicleFix,
+                selectedStopNotices = emptyList()
             )
         }
         val stop = _uiState.value.stops.firstOrNull { it.id == stopId } ?: return
         if (_uiState.value.hasRealStopsLoaded && !stop.id.startsWith("osm_")) {
             refreshArrivalsForStop(stop)
+            refreshStopNotices(stop.id)
+        }
+    }
+
+    private fun refreshStopNotices(stopId: String) {
+        viewModelScope.launch {
+            val notices = TflTransitClient.fetchStopDisruptions(stopId)
+            if (_uiState.value.selectedStopId == stopId) {
+                _uiState.update { it.copy(selectedStopNotices = notices) }
+            }
         }
     }
 
@@ -652,10 +682,11 @@ class TransitViewModel : ViewModel() {
                         mapRecenterTrigger = state.mapRecenterTrigger + 1
                     )
                 }
-                // Fetch real live countdown arrivals for the nearest 3 bus stops
+                // Fetch real live countdown arrivals for the nearest 3 bus stops + notices for nearest
                 tflBusStops.take(3).forEachIndexed { idx, stop ->
                     refreshArrivalsForStop(stop, replaceAll = (idx == 0))
                 }
+                refreshStopNotices(nearest.id)
                 return@launch
             }
 

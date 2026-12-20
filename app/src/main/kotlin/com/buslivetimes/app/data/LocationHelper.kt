@@ -88,10 +88,11 @@ object LocationHelper {
             val enabled = runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
             if (enabled) {
                 runCatching {
+                    // Battery-friendly cadence: 15s / 25m minimum movement
                     manager.requestLocationUpdates(
                         provider,
-                        3000L,
-                        5f,
+                        15_000L,
+                        25f,
                         listener,
                         Looper.getMainLooper()
                     )

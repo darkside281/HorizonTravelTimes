@@ -351,7 +351,7 @@ fun OptionsScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Version 1.3 • London Live Transit",
+                            text = "Version 1.3.1 • London Live Transit",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
@@ -364,7 +364,7 @@ fun OptionsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
                 Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Version", value = "1.3 (Build 4)")
+                InfoRow(label = "Version", value = "1.3.1 (Build 5)")
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
                 Spacer(modifier = Modifier.height(10.dp))

@@ -411,6 +411,33 @@ object TflTransitClient {
     }
 
     /**
+     * Fetches real TfL disruption / closure notices for a specific StopPoint.
+     * Returns an empty list when the stop has no active notices.
+     */
+    suspend fun fetchStopDisruptions(stopId: String): List<StopNotice> = withContext(Dispatchers.IO) {
+        if (stopId.isBlank() || stopId.startsWith("osm_")) return@withContext emptyList()
+        runCatching {
+            val urlStr = "https://api.tfl.gov.uk/StopPoint/$stopId/Disruption"
+            val body = httpGet(urlStr)
+            val array = JSONArray(body)
+            val seen = mutableSetOf<String>()
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val desc = obj.optString("description").trim()
+                    if (desc.isBlank() || !seen.add(desc)) continue
+                    val type = obj.optString("type").trim()
+                        .ifBlank { obj.optString("category").trim() }
+                        .ifBlank { "Notice" }
+                    add(StopNotice(category = type, description = desc))
+                }
+            }.take(3)
+        }.onFailure { err ->
+            Log.e(TAG, "fetchStopDisruptions failed for $stopId", err)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
      * Fetches live TfL service status for Tube, Elizabeth line, Overground, DLR, and Tram.
      */
     suspend fun fetchServiceStatuses(): Result<List<ServiceLineStatus>> = withContext(Dispatchers.IO) {
