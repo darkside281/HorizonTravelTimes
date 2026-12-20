@@ -26,6 +26,18 @@ val onSurfaceDark = Color(0xFFF1F5F9)
 val onSurfaceVariantDark = Color(0xFF94A3B8)
 val borderDark = Color(0xFF26303D)
 
+// Horizon palette (based on the Horizon London Bus logo — new default!)
+val primaryHorizon = Color(0xFF34D399)
+val primaryContainerHorizon = Color(0xFF10332C)
+val secondaryHorizon = Color(0xFF38BDF8)
+val tertiaryHorizon = Color(0xFF6366F1)
+val backgroundHorizon = Color(0xFF0A0F1E)
+val surfaceHorizon = Color(0xFF131A2E)
+val surfaceVariantHorizon = Color(0xFF1B243E)
+val onSurfaceHorizon = Color(0xFFF1F5F9)
+val onSurfaceVariantHorizon = Color(0xFF94A3C4)
+val borderHorizon = Color(0xFF283457)
+
 // Shared semantic transit colors
 val LiveMint = Color(0xFF34D399)
 val LiveGreenLight = Color(0xFF059669)

@@ -1,17 +1,23 @@
 package com.buslivetimes.app.data
 
 import android.content.Context
+import com.buslivetimes.app.ui.theme.AppThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
 
 object AppPreferences {
     private const val PREFS_NAME = "bus_live_times_prefs"
     private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_SHOW_LIVE_BUSES = "show_live_buses_on_map"
     private const val KEY_SHOW_TRAIN_STATIONS = "show_train_stations"
     private const val KEY_SAVED_STOPS = "saved_stops_json"
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
     private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
+    private const val KEY_BODS_API_KEY = "bods_api_key"
+    private const val KEY_SAVED_TRIPS = "saved_trips_json"
+    private const val KEY_RECENT_TRIPS = "recent_trips_json"
+    private const val KEY_WIDGET_STOP_ID = "widget_stop_id"
 
     fun isDarkModeEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -22,6 +28,21 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_DARK_MODE, enabled)
+            .putString(KEY_THEME_MODE, if (enabled) AppThemeMode.OLED_DARK.id else AppThemeMode.LIGHT.id)
+            .apply()
+    }
+
+    fun getThemeMode(context: Context): AppThemeMode {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_THEME_MODE, null)
+        return AppThemeMode.fromId(saved)
+    }
+
+    fun setThemeMode(context: Context, mode: AppThemeMode) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_THEME_MODE, mode.id)
+            .putBoolean(KEY_DARK_MODE, mode != AppThemeMode.LIGHT)
             .apply()
     }
 
@@ -170,4 +191,104 @@ object AppPreferences {
             .putString(KEY_NATIONAL_RAIL_TOKEN, token.trim())
             .apply()
     }
+
+    fun getBodsApiKey(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_BODS_API_KEY, "")
+            .orEmpty()
+    }
+
+    fun setBodsApiKey(context: Context, key: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BODS_API_KEY, key.trim())
+            .apply()
+    }
+
+    fun getWidgetStopId(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_WIDGET_STOP_ID, null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun setWidgetStopId(context: Context, stopId: String?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WIDGET_STOP_ID, stopId?.trim().orEmpty())
+            .apply()
+    }
+
+    fun loadSavedTrips(context: Context): List<SavedTrip> {
+        return loadTripList(context, KEY_SAVED_TRIPS)
+    }
+
+    fun saveTrips(context: Context, trips: List<SavedTrip>) {
+        saveTripList(context, KEY_SAVED_TRIPS, trips)
+    }
+
+    fun loadRecentTrips(context: Context): List<SavedTrip> {
+        return loadTripList(context, KEY_RECENT_TRIPS)
+    }
+
+    fun saveRecentTrips(context: Context, trips: List<SavedTrip>) {
+        saveTripList(context, KEY_RECENT_TRIPS, trips.take(6))
+    }
+
+    private fun loadTripList(context: Context, key: String): List<SavedTrip> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(key, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val toName = obj.optString("toName")
+                    val toParam = obj.optString("toParam")
+                    if (toName.isBlank() || toParam.isBlank()) continue
+                    add(
+                        SavedTrip(
+                            id = obj.optString("id").ifBlank { "${obj.optString("fromName")}->$toName" },
+                            fromName = obj.optString("fromName").ifBlank { "My GPS" },
+                            fromParam = obj.optString("fromParam"),
+                            useGpsFrom = obj.optBoolean("useGpsFrom", false),
+                            toName = toName,
+                            toParam = toParam
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveTripList(context: Context, key: String, trips: List<SavedTrip>) {
+        val arr = JSONArray()
+        trips.forEach { trip ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", trip.id)
+                    put("fromName", trip.fromName)
+                    put("fromParam", trip.fromParam)
+                    put("useGpsFrom", trip.useGpsFrom)
+                    put("toName", trip.toName)
+                    put("toParam", trip.toParam)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(key, arr.toString())
+            .apply()
+    }
+}
+
+data class SavedTrip(
+    val id: String,
+    val fromName: String,
+    val fromParam: String,
+    val useGpsFrom: Boolean,
+    val toName: String,
+    val toParam: String
+) {
+    val label: String
+        get() = "$fromName → $toName"
 }

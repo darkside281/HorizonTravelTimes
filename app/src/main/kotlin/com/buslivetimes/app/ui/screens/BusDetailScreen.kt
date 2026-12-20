@@ -150,21 +150,31 @@ fun BusDetailScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = "${arrival.etaMinutes}",
-                        color = accentColor,
-                        fontSize = 62.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 62.sp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "MIN",
-                        color = accentColor,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
+                    if (arrival.isDue) {
+                        Text(
+                            text = "DUE",
+                            color = accentColor,
+                            fontSize = 54.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 56.sp
+                        )
+                    } else {
+                        Text(
+                            text = "${arrival.etaMinutes}",
+                            color = accentColor,
+                            fontSize = 62.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 62.sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "MIN",
+                            color = accentColor,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -304,68 +314,60 @@ fun BusDetailScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Segmented occupancy meter + accessibility info
+        // Real vehicle & accessibility details (replaces placeholder seat occupancy bar)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
             color = colors.cardSurface,
             border = BorderStroke(1.dp, colors.cardBorder)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    repeat(arrival.occupancy.totalSegments) { idx ->
-                        val filled = idx < arrival.occupancy.filledSegments
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (filled) accentColor.copy(alpha = 0.85f)
-                                    else colors.trackBackground
-                                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = TransitIcons.Bus,
+                        contentDescription = "Vehicle details",
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = if (arrival.vehicleId.isNotBlank()) {
+                                "Vehicle ${arrival.vehicleId}"
+                            } else {
+                                arrival.routeName
+                            },
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (arrival.isLiveGps) "Live GPS feed" else "Scheduled timetable",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (arrival.isWheelchairAccessible) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = TransitIcons.People,
-                            contentDescription = "Occupancy",
-                            tint = colors.textSecondary,
+                            imageVector = TransitIcons.Wheelchair,
+                            contentDescription = "Wheelchair accessible",
+                            tint = accentColor,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = arrival.occupancy.label,
+                            text = "Step-free",
                             color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
+                            fontSize = 12.sp
                         )
-                    }
-                    if (arrival.isWheelchairAccessible) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = TransitIcons.Wheelchair,
-                                contentDescription = "Wheelchair accessible",
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Step-free",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
                     }
                 }
             }

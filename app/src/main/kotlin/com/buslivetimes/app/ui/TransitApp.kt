@@ -43,6 +43,7 @@ import com.buslivetimes.app.ui.screens.LiveBoardScreen
 import com.buslivetimes.app.ui.screens.MapExplorerScreen
 import com.buslivetimes.app.ui.screens.OptionsScreen
 import com.buslivetimes.app.ui.screens.SavedStopsScreen
+import com.buslivetimes.app.ui.theme.AppThemeMode
 import com.buslivetimes.app.ui.theme.BusLiveTimesTheme
 import com.buslivetimes.app.ui.theme.TransitTheme
 
@@ -66,9 +67,13 @@ fun TransitApp(
     onToggleShowTrainStations: () -> Unit = {},
     onToggleRouteFilter: (String) -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
+    onSaveBodsApiKey: (String) -> Unit = {},
     onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
     onRefreshBoardAndStatuses: () -> Unit = {},
-    onRefreshAllSaved: () -> Unit = {}
+    onRefreshAllSaved: () -> Unit = {},
+    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onSearchThisArea: () -> Unit = {},
+    onSelectThemeMode: (AppThemeMode) -> Unit = {}
 ) {
     val detail = uiState.detailArrival
 
@@ -130,7 +135,9 @@ fun TransitApp(
                             onRequestLocation = onRequestLocation,
                             onManualRefresh = onManualRefresh,
                             onToggleRouteFilter = onToggleRouteFilter,
-                            onSelectSearchSuggestion = onSelectSearchSuggestion
+                            onSelectSearchSuggestion = onSelectSearchSuggestion,
+                            onMapCenterChanged = onMapCenterChanged,
+                            onSearchThisArea = onSearchThisArea
                         )
 
                         MainTab.LIVE_BOARD -> LiveBoardScreen(
@@ -158,9 +165,11 @@ fun TransitApp(
                         MainTab.OPTIONS -> OptionsScreen(
                             uiState = uiState,
                             onToggleDarkMode = onToggleDarkMode,
+                            onSelectThemeMode = onSelectThemeMode,
                             onToggleShowLiveBuses = onToggleShowLiveBuses,
                             onToggleShowTrainStations = onToggleShowTrainStations,
-                            onSaveNationalRailToken = onSaveNationalRailToken
+                            onSaveNationalRailToken = onSaveNationalRailToken,
+                            onSaveBodsApiKey = onSaveBodsApiKey
                         )
                     }
                 }

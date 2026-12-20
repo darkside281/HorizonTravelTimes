@@ -10,6 +10,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+enum class AppThemeMode(val id: String, val label: String) {
+    HORIZON("horizon", "Horizon"),
+    LIGHT("light", "Light"),
+    OLED_DARK("oled_dark", "OLED Dark");
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode =
+            entries.firstOrNull { it.id == id } ?: HORIZON
+    }
+}
+
 @Immutable
 data class TransitColors(
     val isDark: Boolean,
@@ -83,7 +94,46 @@ private val DarkTransitColors = TransitColors(
     onAccentCta = Color(0xFF042218)
 )
 
-val LocalTransitColors = staticCompositionLocalOf { LightTransitColors }
+private val HorizonTransitColors = TransitColors(
+    isDark = true,
+    livePositive = LiveMint,
+    livePositiveContainer = Color(0xFF0E3228),
+    delayWarning = DelayAmber,
+    delayWarningContainer = Color(0xFF312611),
+    cardSurface = surfaceHorizon,
+    cardElevated = surfaceVariantHorizon,
+    cardBorder = borderHorizon,
+    textPrimary = onSurfaceHorizon,
+    textSecondary = onSurfaceVariantHorizon,
+    mapLand = Color(0xFF0B1122),
+    mapPark = Color(0xFF0D2421),
+    mapWater = Color(0xFF0D1E36),
+    mapRoadMajor = Color(0xFF1E2B4A),
+    mapRoadMinor = Color(0xFF151F38),
+    chipSelectedBg = Color(0xFF142744),
+    chipSelectedBorder = secondaryHorizon,
+    chipSelectedText = secondaryHorizon,
+    trackBackground = Color(0xFF243252),
+    accentCta = LiveMint,
+    onAccentCta = Color(0xFF042218)
+)
+
+private val HorizonColorScheme = darkColorScheme(
+    primary = primaryHorizon,
+    onPrimary = Color(0xFF042218),
+    primaryContainer = primaryContainerHorizon,
+    secondary = secondaryHorizon,
+    tertiary = tertiaryHorizon,
+    background = backgroundHorizon,
+    surface = surfaceHorizon,
+    surfaceVariant = surfaceVariantHorizon,
+    onBackground = onSurfaceHorizon,
+    onSurface = onSurfaceHorizon,
+    onSurfaceVariant = onSurfaceVariantHorizon,
+    outline = borderHorizon
+)
+
+val LocalTransitColors = staticCompositionLocalOf { HorizonTransitColors }
 
 object TransitTheme {
     val colors: TransitColors
@@ -122,11 +172,25 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun BusLiveTimesTheme(
+    themeMode: AppThemeMode = AppThemeMode.HORIZON,
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val transitColors = if (darkTheme) DarkTransitColors else LightTransitColors
+    val resolvedMode = if (themeMode == AppThemeMode.LIGHT && darkTheme) {
+        AppThemeMode.LIGHT
+    } else {
+        themeMode
+    }
+    val colorScheme = when (resolvedMode) {
+        AppThemeMode.HORIZON -> HorizonColorScheme
+        AppThemeMode.LIGHT -> LightColorScheme
+        AppThemeMode.OLED_DARK -> DarkColorScheme
+    }
+    val transitColors = when (resolvedMode) {
+        AppThemeMode.HORIZON -> HorizonTransitColors
+        AppThemeMode.LIGHT -> LightTransitColors
+        AppThemeMode.OLED_DARK -> DarkTransitColors
+    }
 
     CompositionLocalProvider(LocalTransitColors provides transitColors) {
         MaterialTheme(

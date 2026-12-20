@@ -72,6 +72,8 @@ fun MapExplorerScreen(
     onManualRefresh: () -> Unit = {},
     onToggleRouteFilter: (String) -> Unit = {},
     onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
+    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onSearchThisArea: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
@@ -103,6 +105,8 @@ fun MapExplorerScreen(
                 liveBusMarkers = uiState.liveBusMarkers,
                 routePolyline = uiState.activeRoutePolyline,
                 onSelectStop = onSelectStop,
+                onMapCenterChanged = onMapCenterChanged,
+                onBusMarkerTapped = onOpenDetail,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -148,6 +152,39 @@ fun MapExplorerScreen(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+            }
+
+            // Floating "Search this area" pill when user pans/zooms away from loaded stops
+            if (uiState.showSearchThisArea && !uiState.isLoadingNearbyStops) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 38.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onSearchThisArea),
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.accentCta,
+                    shadowElevation = if (colors.isDark) 0.dp else 8.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = TransitIcons.Search,
+                            contentDescription = "Search this area",
+                            tint = colors.onAccentCta,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Search this area",
+                            color = colors.onAccentCta,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 

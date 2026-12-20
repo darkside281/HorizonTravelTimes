@@ -32,12 +32,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Restore persisted preferences across restarts and APK updates
-        viewModel.setDarkMode(AppPreferences.isDarkModeEnabled(this))
+        viewModel.setThemeMode(AppPreferences.getThemeMode(this))
         viewModel.setShowLiveBusesOnMap(AppPreferences.isShowLiveBusesEnabled(this))
         viewModel.setShowTrainStations(AppPreferences.isShowTrainStationsEnabled(this))
         viewModel.setSavedStops(AppPreferences.loadSavedStops(this))
         viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(this))
         viewModel.setNationalRailToken(AppPreferences.getNationalRailToken(this))
+        viewModel.setBodsApiKey(AppPreferences.getBodsApiKey(this))
 
         enableEdgeToEdge()
         setContent {
@@ -126,14 +127,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            BusLiveTimesTheme(darkTheme = uiState.isDarkMode) {
+            BusLiveTimesTheme(themeMode = uiState.themeMode, darkTheme = uiState.isDarkMode) {
                 TransitApp(
                     uiState = uiState,
                     onSelectTab = viewModel::selectTab,
                     onSearchChange = viewModel::updateSearchQuery,
                     onToggleDarkMode = {
-                        val enabled = viewModel.toggleDarkMode()
-                        AppPreferences.setDarkModeEnabled(context, enabled)
+                        viewModel.toggleDarkMode()
+                        AppPreferences.setThemeMode(context, viewModel.uiState.value.themeMode)
                     },
                     onSelectStop = viewModel::selectStop,
                     onSelectFilter = viewModel::selectFilter,
@@ -181,9 +182,19 @@ class MainActivity : ComponentActivity() {
                         viewModel.setNationalRailToken(token)
                         AppPreferences.setNationalRailToken(context, token)
                     },
+                    onSaveBodsApiKey = { key ->
+                        viewModel.setBodsApiKey(key)
+                        AppPreferences.setBodsApiKey(context, key)
+                    },
                     onSelectSearchSuggestion = viewModel::selectSearchSuggestion,
                     onRefreshBoardAndStatuses = viewModel::refreshBoardAndStatuses,
-                    onRefreshAllSaved = viewModel::refreshAllSavedStops
+                    onRefreshAllSaved = viewModel::refreshAllSavedStops,
+                    onMapCenterChanged = viewModel::onMapCenterMoved,
+                    onSearchThisArea = viewModel::searchStopsAtMapCenter,
+                    onSelectThemeMode = { mode ->
+                        viewModel.setThemeMode(mode)
+                        AppPreferences.setThemeMode(context, mode)
+                    }
                 )
             }
         }

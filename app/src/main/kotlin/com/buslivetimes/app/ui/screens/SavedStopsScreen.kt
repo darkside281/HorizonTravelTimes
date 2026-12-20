@@ -276,7 +276,7 @@ fun SavedStopsScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Text(
-                                                    text = if (bus.etaSeconds <= 0) "DUE" else "${bus.etaMinutes} min",
+                                                    text = bus.etaLabel,
                                                     color = colors.livePositive,
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold

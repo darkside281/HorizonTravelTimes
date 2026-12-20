@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -172,24 +173,28 @@ object TflTransitClient {
     ): Result<List<RouteStop>> = withContext(Dispatchers.IO) {
         runCatching {
             val urlStr =
-                "https://api.tfl.gov.uk/StopPoint?stopTypes=NaptanPublicBusCoachTram&lat=$latitude&lon=$longitude&radius=$radiusMeters&useStopPointHierarchy=false"
+                "https://api.tfl.gov.uk/StopPoint?stopTypes=NaptanPublicBusCoachTram,NaptanBusCoachStation&lat=$latitude&lon=$longitude&radius=$radiusMeters&useStopPointHierarchy=false"
             val body = httpGet(urlStr)
             val root = JSONObject(body)
             val array = root.optJSONArray("stopPoints") ?: return@runCatching emptyList()
             val results = mutableListOf<RouteStop>()
+            val seenIds = mutableSetOf<String>()
 
-            for (i in 0 until array.length()) {
-                val sp = array.optJSONObject(i) ?: continue
-                val naptanId = sp.optString("naptanId").takeIf { it.isNotBlank() } ?: continue
+            fun addStopObject(sp: JSONObject) {
+                val naptanId = sp.optString("naptanId").takeIf { it.isNotBlank() } ?: return
+                if (!seenIds.add(naptanId)) return
+
                 val modesArr = sp.optJSONArray("modes")
-                val hasBus = modesArr == null || (0 until modesArr.length()).any {
+                // Note: TfL returns modes:[] for bus stops just outside Greater London (e.g. Bluewater/Kent)
+                val hasBus = modesArr == null || modesArr.length() == 0 || (0 until modesArr.length()).any {
                     modesArr.optString(it).equals("bus", ignoreCase = true)
                 }
-                if (!hasBus) continue
+                if (!hasBus) return
 
                 val lat = sp.optDouble("lat", Double.NaN)
                 val lon = sp.optDouble("lon", Double.NaN)
-                if (lat.isNaN() || lon.isNaN()) continue
+                // Ignore invalid or Null-Island (0,0) coordinates that TfL sometimes returns on inline children
+                if (lat.isNaN() || lon.isNaN() || (lat == 0.0 && lon == 0.0)) return
 
                 val commonName = sp.optString("commonName").takeIf { it.isNotBlank() } ?: "Bus Stop"
                 val stopLetter = sp.optString("stopLetter").takeIf { it.isNotBlank() }
@@ -255,7 +260,34 @@ object TflTransitClient {
                 )
             }
 
-            results.sortedBy { it.distanceMeters }.take(25)
+            for (i in 0 until array.length()) {
+                val sp = array.optJSONObject(i) ?: continue
+                val stopType = sp.optString("stopType")
+                if (stopType.equals("NaptanBusCoachStation", ignoreCase = true)) {
+                    // Always fetch full /StopPoint/{id} so each bay gets real lat/lon (inline children can be 0,0)
+                    val stationId = sp.optString("naptanId")
+                    val stationJson = runCatching { JSONObject(httpGet("https://api.tfl.gov.uk/StopPoint/$stationId")) }.getOrNull()
+                    val fetchedChildren = stationJson?.optJSONArray("children")
+                    if (fetchedChildren != null && fetchedChildren.length() > 0) {
+                        for (c in 0 until fetchedChildren.length()) {
+                            fetchedChildren.optJSONObject(c)?.let { addStopObject(it) }
+                        }
+                    } else {
+                        val inlineChildren = sp.optJSONArray("children")
+                        if (inlineChildren != null && inlineChildren.length() > 0) {
+                            for (c in 0 until inlineChildren.length()) {
+                                inlineChildren.optJSONObject(c)?.let { addStopObject(it) }
+                            }
+                        } else {
+                            addStopObject(sp)
+                        }
+                    }
+                } else {
+                    addStopObject(sp)
+                }
+            }
+
+            results.sortedBy { it.distanceMeters }.take(35)
         }.onFailure { err ->
             Log.e(TAG, "fetchNearbyBusStops failed", err)
         }
@@ -411,6 +443,60 @@ object TflTransitClient {
     }
 
     /**
+     * Fetches today's scheduled departure times ("HH:mm") for [lineId] at [stopId]
+     * from TfL's free Timetable endpoint.
+     */
+    suspend fun fetchStopTimetable(lineId: String, stopId: String): Pair<String, List<String>> =
+        withContext(Dispatchers.IO) {
+            if (stopId.isBlank() || stopId.startsWith("osm_")) return@withContext "" to emptyList()
+            runCatching {
+                val cleanLine = lineId.lowercase().trim()
+                val urlStr = "https://api.tfl.gov.uk/Line/$cleanLine/Timetable/$stopId"
+                val body = httpGet(urlStr)
+                val root = JSONObject(body)
+                val routes = root.optJSONObject("timetable")?.optJSONArray("routes")
+                    ?: return@runCatching "" to emptyList()
+                val schedules = routes.optJSONObject(0)?.optJSONArray("schedules")
+                    ?: return@runCatching "" to emptyList()
+                if (schedules.length() == 0) return@runCatching "" to emptyList()
+
+                val dayOfWeek = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+                val targetKey = when (dayOfWeek) {
+                    Calendar.SUNDAY -> "sunday"
+                    Calendar.SATURDAY -> "saturday"
+                    Calendar.FRIDAY -> "friday"
+                    else -> "mon"
+                }
+
+                var chosenSchedule = schedules.optJSONObject(0)
+                for (i in 0 until schedules.length()) {
+                    val s = schedules.optJSONObject(i) ?: continue
+                    val name = s.optString("name").lowercase()
+                    if (name.contains(targetKey)) {
+                        chosenSchedule = s
+                        break
+                    }
+                }
+
+                val scheduleName = chosenSchedule?.optString("name").orEmpty().ifBlank { "Today" }
+                val known = chosenSchedule?.optJSONArray("knownJourneys")
+                    ?: return@runCatching scheduleName to emptyList()
+
+                val times = buildList {
+                    for (i in 0 until known.length()) {
+                        val j = known.optJSONObject(i) ?: continue
+                        val h = j.optString("hour").toIntOrNull() ?: continue
+                        val m = j.optString("minute").toIntOrNull() ?: continue
+                        add("%02d:%02d".format(h % 24, m))
+                    }
+                }
+                scheduleName to times
+            }.onFailure { err ->
+                Log.e(TAG, "fetchStopTimetable failed for $lineId/$stopId", err)
+            }.getOrDefault("" to emptyList())
+        }
+
+    /**
      * Fetches real TfL disruption / closure notices for a specific StopPoint.
      * Returns an empty list when the stop has no active notices.
      */
@@ -424,7 +510,17 @@ object TflTransitClient {
             buildList {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
-                    val desc = obj.optString("description").trim()
+                    val rawDesc = obj.optString("description")
+                    val desc = rawDesc
+                        .replace("\\r\\n", " ")
+                        .replace("\\n", " ")
+                        .replace("\\r", " ")
+                        .replace("\r\n", " ")
+                        .replace("\n", " ")
+                        .replace("\r", " ")
+                        .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
                     if (desc.isBlank() || !seen.add(desc)) continue
                     val type = obj.optString("type").trim()
                         .ifBlank { obj.optString("category").trim() }

@@ -194,14 +194,18 @@ fun MapArrivalCard(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = TransitIcons.People,
-                                    contentDescription = arrival.occupancy.label,
+                                    imageVector = TransitIcons.Bus,
+                                    contentDescription = arrival.routeName,
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = arrival.occupancy.label,
+                                    text = if (arrival.vehicleId.isNotBlank()) {
+                                        arrival.vehicleId
+                                    } else {
+                                        arrival.routeName
+                                    },
                                     color = colors.textSecondary,
                                     fontSize = 10.sp
                                 )
@@ -225,8 +229,8 @@ fun MapArrivalCard(
                             Spacer(modifier = Modifier.width(5.dp))
                         }
                         Text(
-                            text = "${arrival.etaMinutes} min",
-                            color = if (colors.isDark) accentColor else colors.textPrimary,
+                            text = arrival.etaLabel,
+                            color = if (arrival.isDue || colors.isDark) accentColor else colors.textPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -323,20 +327,30 @@ fun DepartureBoardCard(
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${arrival.etaMinutes}",
-                        color = accentColor,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 24.sp
-                    )
-                    Text(
-                        text = "MIN",
-                        color = accentColor,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
+                    if (arrival.isDue) {
+                        Text(
+                            text = "DUE",
+                            color = accentColor,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        )
+                    } else {
+                        Text(
+                            text = "${arrival.etaMinutes}",
+                            color = accentColor,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 24.sp
+                        )
+                        Text(
+                            text = "MIN",
+                            color = accentColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
                 }
             }
 

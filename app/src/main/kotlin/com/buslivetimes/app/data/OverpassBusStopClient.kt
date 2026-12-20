@@ -36,24 +36,36 @@ object OverpassBusStopClient {
             """.trimIndent()
 
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = URL("https://overpass-api.de/api/interpreter?data=$encoded")
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 12000
-                setRequestProperty("User-Agent", "BusLiveTimesAndroid/1.0")
-            }
-
-            try {
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    error("Overpass API returned HTTP $code")
+            val endpoints = listOf(
+                "https://overpass-api.de/api/interpreter?data=$encoded",
+                "https://overpass.kumi.systems/api/interpreter?data=$encoded"
+            )
+            var lastError: Exception? = null
+            for (endpoint in endpoints) {
+                try {
+                    val url = URL(endpoint)
+                    val connection = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 9000
+                        readTimeout = 11000
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
+                        setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/1.3 (https://github.com/darkside281/HorizonTravelTimes)")
+                    }
+                    try {
+                        val code = connection.responseCode
+                        if (code !in 200..299) {
+                            error("Overpass API returned HTTP $code from $endpoint")
+                        }
+                        val body = connection.inputStream.bufferedReader().use { it.readText() }
+                        return@runCatching parseStopsJson(body, latitude, longitude)
+                    } finally {
+                        connection.disconnect()
+                    }
+                } catch (e: Exception) {
+                    lastError = e
                 }
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                parseStopsJson(body, latitude, longitude)
-            } finally {
-                connection.disconnect()
             }
+            throw (lastError ?: IllegalStateException("Overpass API unavailable"))
         }
     }
 

@@ -160,8 +160,14 @@ data class BusArrival(
     val vehicleId: String = "",
     val direction: String = ""
 ) {
+    val isDue: Boolean
+        get() = etaSeconds <= 45
+
     val etaMinutes: Int
-        get() = ((etaSeconds + 59) / 60).coerceAtLeast(1)
+        get() = ((etaSeconds + 59) / 60).coerceAtLeast(0)
+
+    val etaLabel: String
+        get() = if (isDue) "DUE" else "$etaMinutes min"
 
     val progressFraction: Float
         get() = (1f - (etaSeconds.toFloat() / totalJourneySeconds.coerceAtLeast(1)))

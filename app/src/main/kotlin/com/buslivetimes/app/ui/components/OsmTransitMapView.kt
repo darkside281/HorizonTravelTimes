@@ -31,6 +31,10 @@ import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.UserGpsLocation
 import com.buslivetimes.app.ui.theme.TransitTheme
 import org.osmdroid.config.Configuration
+import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -58,6 +62,8 @@ fun OsmTransitMapView(
     liveBusMarkers: List<LiveBusMarker> = emptyList(),
     routePolyline: List<GeoCoord> = emptyList(),
     onSelectStop: (String) -> Unit,
+    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onBusMarkerTapped: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isPreview = LocalInspectionMode.current
@@ -98,8 +104,23 @@ fun OsmTransitMapView(
     }
 
     DisposableEffect(mapView) {
+        val listener = DelayedMapListener(object : MapListener {
+            override fun onScroll(event: ScrollEvent?): Boolean {
+                val center = mapView.mapCenter
+                onMapCenterChanged(center.latitude, center.longitude)
+                return false
+            }
+
+            override fun onZoom(event: ZoomEvent?): Boolean {
+                val center = mapView.mapCenter
+                onMapCenterChanged(center.latitude, center.longitude)
+                return false
+            }
+        }, 350L)
+        mapView.addMapListener(listener)
         mapView.onResume()
         onDispose {
+            mapView.removeMapListener(listener)
             mapView.onPause()
             mapView.onDetach()
         }
@@ -214,7 +235,10 @@ fun OsmTransitMapView(
                             bearingDegrees = bus.bearingDegrees,
                             isDarkMode = isDarkMode
                         )
-                        setOnMarkerClickListener { _, _ -> false }
+                        setOnMarkerClickListener { _, _ ->
+                            onBusMarkerTapped(bus.id)
+                            true
+                        }
                     }
                     view.overlays.add(busMarker)
                 }
@@ -417,10 +441,11 @@ private fun createLiveBusMarkerDrawable(
     bearingDegrees: Float,
     isDarkMode: Boolean
 ): BitmapDrawable {
-    val widthPx = 152
-    val heightPx = 68
-    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+    val sizePx = 220
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
 
     val pillColor = if (isDarkMode) {
         AndroidColor.parseColor("#34D399")
@@ -433,30 +458,69 @@ private fun createLiveBusMarkerDrawable(
         AndroidColor.WHITE
     }
 
+    // Rotate and draw crisp directional arrow pointer OUTSIDE the pill box
+    canvas.save()
+    canvas.rotate(bearingDegrees, cx, cy)
+    val tipY = cy - 78f
+    val baseY = cy - 42f
+    val halfW = 14f
+    val whiteArrow = Path().apply {
+        moveTo(cx, tipY - 4f)
+        lineTo(cx - halfW - 4f, baseY)
+        lineTo(cx + halfW + 4f, baseY)
+        close()
+    }
+    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(whiteArrow, whitePaint)
+
+    val coloredArrow = Path().apply {
+        moveTo(cx, tipY)
+        lineTo(cx - halfW, baseY)
+        lineTo(cx + halfW, baseY)
+        close()
+    }
+    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = pillColor
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(coloredArrow, arrowPaint)
+    canvas.restore()
+
+    // Pill box dimensions centered in canvas
+    val pillW = 142f
+    val pillH = 54f
+    val left = cx - pillW / 2f
+    val top = cy - pillH / 2f
+    val right = cx + pillW / 2f
+    val bottom = cy + pillH / 2f
+
     // Soft glow behind the live bus badge
     val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = pillColor
-        alpha = 70
+        alpha = 65
     }
-    canvas.drawRoundRect(0f, 2f, widthPx.toFloat(), heightPx - 2f, 32f, 32f, glowPaint)
+    canvas.drawRoundRect(left - 6f, top - 6f, right + 6f, bottom + 6f, 32f, 32f, glowPaint)
 
     // Crisp white border
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE }
-    canvas.drawRoundRect(8f, 10f, widthPx - 8f, heightPx - 10f, 24f, 24f, borderPaint)
+    canvas.drawRoundRect(left, top, right, bottom, 27f, 27f, borderPaint)
 
     // Core route badge pill
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pillColor }
-    canvas.drawRoundRect(12f, 14f, widthPx - 12f, heightPx - 14f, 20f, 20f, bgPaint)
+    canvas.drawRoundRect(left + 4f, top + 4f, right - 4f, bottom - 4f, 23f, 23f, bgPaint)
 
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = textColor
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textSize = 24f
+        textSize = 23f
     }
-    val label = if (etaMinutes <= 1) "$routeNumber • DUE" else "$routeNumber • ${etaMinutes}m"
-    val textY = (heightPx / 2f) - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText(label, widthPx / 2f, textY, textPaint)
+    val label = if (etaMinutes <= 0) "$routeNumber • DUE" else "$routeNumber • ${etaMinutes}m"
+    val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(label, cx, textY, textPaint)
 
     return BitmapDrawable(context.resources, bitmap)
 }

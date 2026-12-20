@@ -4,7 +4,10 @@ import android.location.Location
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.buslivetimes.app.data.BoardFilter
+import com.buslivetimes.app.data.BodsTransitClient
 import com.buslivetimes.app.data.BusArrival
+import com.buslivetimes.app.data.BustimesClient
+import com.buslivetimes.app.data.BustimesVehicle
 import com.buslivetimes.app.data.BusRoute
 import com.buslivetimes.app.data.GeoCoord
 import com.buslivetimes.app.data.LiveBusMarker
@@ -20,6 +23,7 @@ import com.buslivetimes.app.data.TflTransitClient
 import com.buslivetimes.app.data.TransitSampleData
 import com.buslivetimes.app.data.UserGpsLocation
 import com.buslivetimes.app.data.VehicleLiveFix
+import com.buslivetimes.app.ui.theme.AppThemeMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,10 +36,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 data class TransitUiState(
-    val isDarkMode: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.HORIZON,
+    val isDarkMode: Boolean = true,
     val showLiveBusesOnMap: Boolean = true,
     val showTrainStations: Boolean = true,
     val nationalRailToken: String = "",
+    val bodsApiKey: String = "",
     val selectedTab: MainTab = MainTab.MAP,
     val searchQuery: String = "",
     val selectedStopId: String = "central",
@@ -51,6 +57,7 @@ data class TransitUiState(
     val activeRoutePolyline: List<GeoCoord> = emptyList(),
     val activeRouteSequence: RouteSequenceData? = null,
     val trackedVehicleFix: VehicleLiveFix? = null,
+    val trackedBustimesGps: BustimesVehicle? = null,
     val busClockSeconds: Int = 0,
     val userGpsLocation: UserGpsLocation? = null,
     val hasLocationPermission: Boolean = false,
@@ -63,7 +70,9 @@ data class TransitUiState(
     val serviceStatuses: List<ServiceLineStatus> = emptyList(),
     val searchSuggestions: List<StopSearchSuggestion> = emptyList(),
     val selectedStopNotices: List<StopNotice> = emptyList(),
-    val isRefreshingSaved: Boolean = false
+    val isRefreshingSaved: Boolean = false,
+    val showSearchThisArea: Boolean = false,
+    val pendingMapCenter: GeoCoord? = null
 ) {
     val selectedStop: RouteStop
         get() = stops.firstOrNull { it.id == selectedStopId } ?: savedStops.firstOrNull { it.id == selectedStopId } ?: stops.first()
@@ -84,6 +93,23 @@ data class TransitUiState(
             // belonging to the currently selected stop.
             val bus = arrivals.firstOrNull { it.id == trackedId && it.stopId == selected.id }
                 ?: return emptyList()
+
+            // Highest priority: EXACT real-time GPS coordinates from bustimes.org
+            val exactGps = trackedBustimesGps
+            if (exactGps != null && exactGps.lineName.equals(bus.routeNumber, ignoreCase = true)) {
+                return listOf(
+                    LiveBusMarker(
+                        id = bus.id,
+                        routeNumber = bus.routeNumber,
+                        destination = exactGps.destination.ifBlank { bus.destination },
+                        etaMinutes = bus.etaMinutes,
+                        latitude = exactGps.latitude,
+                        longitude = exactGps.longitude,
+                        bearingDegrees = exactGps.headingDegrees ?: 0f,
+                        routeColor = bus.routeColor
+                    )
+                )
+            }
 
             val seq = activeRouteSequence
             val fix = trackedVehicleFix?.takeIf {
@@ -295,6 +321,32 @@ class TransitViewModel : ViewModel() {
         _uiState.update { it.copy(searchSuggestions = emptyList()) }
     }
 
+    fun onMapCenterMoved(latitude: Double, longitude: Double) {
+        val last = lastFetchedLocation ?: return
+        val distOut = FloatArray(1)
+        Location.distanceBetween(last.latitude, last.longitude, latitude, longitude, distOut)
+        val farEnough = distOut[0] >= 380f
+        _uiState.update {
+            it.copy(
+                showSearchThisArea = farEnough,
+                pendingMapCenter = if (farEnough) GeoCoord(latitude, longitude) else null
+            )
+        }
+    }
+
+    fun searchStopsAtMapCenter() {
+        val center = _uiState.value.pendingMapCenter ?: return
+        isExploringMapArea = true
+        _uiState.update { it.copy(showSearchThisArea = false) }
+        val targetLoc = UserGpsLocation(
+            latitude = center.latitude,
+            longitude = center.longitude,
+            accuracyMeters = 20f,
+            provider = "map"
+        )
+        fetchNearbyStops(targetLoc, recenterMap = false)
+    }
+
     private fun startLiveTicker() {
         viewModelScope.launch {
             while (true) {
@@ -378,14 +430,24 @@ class TransitViewModel : ViewModel() {
         }
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        _uiState.update {
+            it.copy(
+                themeMode = mode,
+                isDarkMode = mode != AppThemeMode.LIGHT
+            )
+        }
+    }
+
     fun setDarkMode(enabled: Boolean) {
-        _uiState.update { it.copy(isDarkMode = enabled) }
+        setThemeMode(if (enabled) AppThemeMode.OLED_DARK else AppThemeMode.LIGHT)
     }
 
     fun toggleDarkMode(): Boolean {
-        val next = !_uiState.value.isDarkMode
-        _uiState.update { it.copy(isDarkMode = next) }
-        return next
+        val current = _uiState.value.themeMode
+        val nextMode = if (current == AppThemeMode.LIGHT) AppThemeMode.HORIZON else AppThemeMode.LIGHT
+        setThemeMode(nextMode)
+        return nextMode != AppThemeMode.LIGHT
     }
 
     fun setShowLiveBusesOnMap(enabled: Boolean) {
@@ -416,6 +478,15 @@ class TransitViewModel : ViewModel() {
         _uiState.update { it.copy(nationalRailToken = clean) }
         val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
         if (current != null && current.isTrainStation && clean.isNotEmpty()) {
+            refreshArrivalsForStop(current)
+        }
+    }
+
+    fun setBodsApiKey(key: String) {
+        val clean = key.trim()
+        _uiState.update { it.copy(bodsApiKey = clean) }
+        val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
+        if (current != null && !current.isTrainStation && clean.isNotEmpty()) {
             refreshArrivalsForStop(current)
         }
     }
@@ -529,6 +600,7 @@ class TransitViewModel : ViewModel() {
                 activeRoutePolyline = if (keepTracked == null) emptyList() else state.activeRoutePolyline,
                 activeRouteSequence = if (keepTracked == null) null else state.activeRouteSequence,
                 trackedVehicleFix = if (keepTracked == null) null else state.trackedVehicleFix,
+                trackedBustimesGps = if (keepTracked == null) null else state.trackedBustimesGps,
                 selectedStopNotices = emptyList()
             )
         }
@@ -574,7 +646,8 @@ class TransitViewModel : ViewModel() {
                 trackedArrivalId = next,
                 activeRoutePolyline = if (next == null) emptyList() else state.activeRoutePolyline,
                 activeRouteSequence = if (next == null) null else state.activeRouteSequence,
-                trackedVehicleFix = if (next == null) null else state.trackedVehicleFix
+                trackedVehicleFix = if (next == null) null else state.trackedVehicleFix,
+                trackedBustimesGps = if (next == null) null else state.trackedBustimesGps
             )
         }
         val bus = trackedBus
@@ -601,24 +674,39 @@ class TransitViewModel : ViewModel() {
     }
 
     private var lastFetchedLocation: UserGpsLocation? = null
+    private var lastGpsLocation: UserGpsLocation? = null
+    private var isExploringMapArea: Boolean = false
 
     fun updateLocationPermission(granted: Boolean) {
         _uiState.update { it.copy(hasLocationPermission = granted) }
     }
 
     fun updateUserLocation(location: UserGpsLocation, forceRefresh: Boolean = false) {
-        val prev = lastFetchedLocation
-        val movedMeters = if (prev != null) {
+        val isFromSearch = location.provider == "search"
+        if (isFromSearch) {
+            isExploringMapArea = true
+        } else if (forceRefresh) {
+            isExploringMapArea = false
+        }
+
+        val prevGps = lastGpsLocation
+        val gpsMovedMeters = if (prevGps != null) {
             val out = FloatArray(1)
-            Location.distanceBetween(prev.latitude, prev.longitude, location.latitude, location.longitude, out)
+            Location.distanceBetween(prevGps.latitude, prevGps.longitude, location.latitude, location.longitude, out)
             out[0]
         } else {
             Float.MAX_VALUE
         }
+        if (!isFromSearch) {
+            lastGpsLocation = location
+        }
+
+        val shouldRecenter = isFromSearch || forceRefresh || prevGps == null
+        val shouldFetch = forceRefresh || isFromSearch || (!isExploringMapArea && gpsMovedMeters >= 150f)
 
         _uiState.update { state ->
             // Recalculate live distances for all current stops relative to the user's real GPS position
-            val updatedStops = if (state.hasRealStopsLoaded) {
+            val updatedStops = if (state.hasRealStopsLoaded && !isFromSearch) {
                 state.stops.map { stop ->
                     val out = FloatArray(1)
                     Location.distanceBetween(
@@ -634,24 +722,25 @@ class TransitViewModel : ViewModel() {
             }
 
             state.copy(
-                userGpsLocation = location,
+                userGpsLocation = if (isFromSearch) state.userGpsLocation else location,
                 hasLocationPermission = true,
                 stops = updatedStops,
-                mapRecenterTrigger = if (prev == null || forceRefresh) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
+                mapRecenterTrigger = if (shouldRecenter) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
             )
         }
 
-        if (forceRefresh || movedMeters >= 150f) {
-            fetchNearbyStops(location)
+        if (shouldFetch) {
+            fetchNearbyStops(location, recenterMap = shouldRecenter)
         }
     }
 
     fun requestRecenterMap() {
-        _uiState.update { it.copy(mapRecenterTrigger = it.mapRecenterTrigger + 1) }
-        _uiState.value.userGpsLocation?.let { fetchNearbyStops(it) }
+        isExploringMapArea = false
+        _uiState.update { it.copy(mapRecenterTrigger = it.mapRecenterTrigger + 1, showSearchThisArea = false) }
+        _uiState.value.userGpsLocation?.let { fetchNearbyStops(it, recenterMap = true) }
     }
 
-    private fun fetchNearbyStops(location: UserGpsLocation) {
+    private fun fetchNearbyStops(location: UserGpsLocation, recenterMap: Boolean = true) {
         if (_uiState.value.isLoadingNearbyStops) return
         lastFetchedLocation = location
 
@@ -679,7 +768,7 @@ class TransitViewModel : ViewModel() {
                         hasRealStopsLoaded = true,
                         isLoadingNearbyStops = false,
                         stopsErrorMessage = null,
-                        mapRecenterTrigger = state.mapRecenterTrigger + 1
+                        mapRecenterTrigger = if (recenterMap) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
                     )
                 }
                 // Fetch real live countdown arrivals for the nearest 3 bus stops + notices for nearest
@@ -705,7 +794,7 @@ class TransitViewModel : ViewModel() {
                             hasRealStopsLoaded = true,
                             isLoadingNearbyStops = false,
                             stopsErrorMessage = null,
-                            mapRecenterTrigger = state.mapRecenterTrigger + 1
+                            mapRecenterTrigger = if (recenterMap) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
                         )
                     }
                 } else {
@@ -732,6 +821,7 @@ class TransitViewModel : ViewModel() {
             _uiState.update { it.copy(isRefreshingArrivals = true) }
 
             val nrToken = _uiState.value.nationalRailToken
+            val bodsKey = _uiState.value.bodsApiKey
             val result = if (stop.isTrainStation && nrToken.isNotBlank()) {
                 val nrRes = NationalRailClient.fetchDepartures(stop, nrToken)
                 if (nrRes.isSuccess && nrRes.getOrNull().orEmpty().isNotEmpty()) {
@@ -740,7 +830,15 @@ class TransitViewModel : ViewModel() {
                     TflTransitClient.fetchLiveArrivals(stop)
                 }
             } else {
-                TflTransitClient.fetchLiveArrivals(stop)
+                val tflRes = TflTransitClient.fetchLiveArrivals(stop)
+                if (tflRes.isSuccess && tflRes.getOrNull().orEmpty().isNotEmpty()) {
+                    tflRes
+                } else if (bodsKey.isNotBlank()) {
+                    // Fallback outside TfL range (Arriva, Fastrack, Stagecoach, etc.) via UK BODS
+                    BodsTransitClient.fetchLiveNearbyBuses(stop, bodsKey)
+                } else {
+                    tflRes
+                }
             }
 
             result.onSuccess { freshArrivals ->
@@ -774,12 +872,35 @@ class TransitViewModel : ViewModel() {
 
     private fun refreshTrackedVehiclePosition(bus: BusArrival) {
         viewModelScope.launch {
+            val stop = _uiState.value.stops.firstOrNull { it.id == bus.stopId } ?: _uiState.value.selectedStop
             val fix = TflTransitClient.fetchVehicleNextStop(bus.routeId, bus.vehicleId)
             val direction = fix?.direction ?: bus.direction.ifBlank { "inbound" }
             val seq = TflTransitClient.fetchRouteSequence(bus.routeId, direction)
 
+            // Fetch EXACT real-time GPS from bustimes.org matched by vehicle reg (e.g. LJ62BPV)
+            val liveList = BustimesClient.fetchLiveVehiclesAround(stop.latitude, stop.longitude)
+            val cleanReg = bus.vehicleId.replace(" ", "").uppercase()
+            val matchedGps = liveList.firstOrNull { v ->
+                val vClean = v.vehicleName.replace(" ", "").uppercase()
+                (cleanReg.isNotBlank() && vClean.contains(cleanReg)) ||
+                    (v.lineName.equals(bus.routeNumber, ignoreCase = true) && liveList.count { it.lineName.equals(bus.routeNumber, ignoreCase = true) } == 1)
+            }
+
             _uiState.update { state ->
-                val updatedArrivals = if (fix != null) {
+                val updatedArrivals = if (matchedGps != null) {
+                    val delayText = matchedGps.delaySeconds?.let { d ->
+                        when {
+                            d > 60 -> " • ${d / 60}m late"
+                            d < -60 -> " • ${-d / 60}m early"
+                            else -> " • On time"
+                        }
+                    }.orEmpty()
+                    state.arrivals.map { item ->
+                        if (item.id == bus.id) {
+                            item.copy(currentStopLabel = "Exact GPS${delayText}")
+                        } else item
+                    }
+                } else if (fix != null) {
                     state.arrivals.map { item ->
                         if (item.id == bus.id) {
                             item.copy(currentStopLabel = "Next stop: ${fix.nextStopName} (${fix.timeToNextStopSeconds}s)")
@@ -790,6 +911,7 @@ class TransitViewModel : ViewModel() {
                 state.copy(
                     arrivals = updatedArrivals,
                     trackedVehicleFix = fix ?: state.trackedVehicleFix,
+                    trackedBustimesGps = matchedGps ?: state.trackedBustimesGps,
                     activeRouteSequence = seq ?: state.activeRouteSequence,
                     activeRoutePolyline = seq?.polyline ?: state.activeRoutePolyline
                 )

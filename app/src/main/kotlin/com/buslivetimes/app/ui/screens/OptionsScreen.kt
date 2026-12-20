@@ -1,9 +1,13 @@
 package com.buslivetimes.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,8 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,34 +35,64 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buslivetimes.app.R
+import com.buslivetimes.app.data.AppPreferences
+import com.buslivetimes.app.data.GitHubReleaseInfo
+import com.buslivetimes.app.data.GitHubUpdateChecker
 import com.buslivetimes.app.ui.components.LivePulseDot
 import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.main.TransitUiState
+import com.buslivetimes.app.ui.theme.AppThemeMode
 import com.buslivetimes.app.ui.theme.TransitTheme
+import com.buslivetimes.app.widget.HorizonStopWidgetProvider
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
 fun OptionsScreen(
     uiState: TransitUiState,
     onToggleDarkMode: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit = {},
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
+    onSaveBodsApiKey: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentVersionName = remember { GitHubUpdateChecker.getCurrentVersionName(context) }
+    val currentVersionCode = remember { GitHubUpdateChecker.getCurrentVersionCode(context) }
+
+    var pinnedWidgetStopId by remember { mutableStateOf(AppPreferences.getWidgetStopId(context)) }
+    val savedStops = remember(uiState.savedStops) { AppPreferences.loadSavedStops(context) }
+
+    var apiKeysExpanded by remember { mutableStateOf(false) }
+    var widgetExpanded by remember { mutableStateOf(savedStops.isNotEmpty()) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var availableRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
 
     Column(
         modifier = modifier
@@ -64,272 +102,27 @@ fun OptionsScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Text(
-            text = "Options",
-            color = colors.textPrimary,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Preferences & app information",
-            color = colors.textSecondary,
-            fontSize = 13.sp
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Appearance section
-        SectionLabel(text = "APPEARANCE")
-        Spacer(modifier = Modifier.height(8.dp))
+        // Branded Hero Header
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(22.dp),
             color = colors.cardSurface,
             border = BorderStroke(1.dp, colors.cardBorder)
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (uiState.isDarkMode) TransitIcons.Moon else TransitIcons.Sun,
-                    contentDescription = "Dark mode",
-                    tint = if (uiState.isDarkMode) colors.livePositive else colors.delayWarning,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Dark Mode (OLED)",
-                        color = colors.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Saved automatically across restarts & updates",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Switch(
-                    checked = uiState.isDarkMode,
-                    onCheckedChange = { onToggleDarkMode() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF042218),
-                        checkedTrackColor = colors.livePositive,
-                        uncheckedBorderColor = colors.cardBorder
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Map display option — Live approaching buses
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.cardSurface,
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = TransitIcons.Bus,
-                    contentDescription = "Live buses on map",
-                    tint = if (uiState.showLiveBusesOnMap) colors.livePositive else colors.textSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Show Live Buses on Map",
-                        color = colors.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Estimated approaching bus position along TfL route",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Switch(
-                    checked = uiState.showLiveBusesOnMap,
-                    onCheckedChange = { onToggleShowLiveBuses() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF042218),
-                        checkedTrackColor = colors.livePositive,
-                        uncheckedBorderColor = colors.cardBorder
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Train stations overlay option
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.cardSurface,
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = TransitIcons.ClockBoard,
-                    contentDescription = "Train stations",
-                    tint = if (uiState.showTrainStations) Color(0xFF6366F1) else colors.textSecondary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Show Train Stations",
-                        color = colors.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Show nearby Rail, Tube, Overground & Elizabeth line",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Switch(
-                    checked = uiState.showTrainStations,
-                    onCheckedChange = { onToggleShowTrainStations() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFF6366F1),
-                        uncheckedBorderColor = colors.cardBorder
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // National Rail LDBWS Token input (stored locally, never committed)
-        var tokenInput by remember(uiState.nationalRailToken) { mutableStateOf(uiState.nationalRailToken) }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.cardSurface,
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "National Rail LDBWS Token",
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Paste your free OpenLDBWS access token to pull live Southeastern/Thameslink departures in-app.",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = tokenInput,
-                    onValueChange = {
-                        tokenInput = it
-                        onSaveNationalRailToken(it)
-                    },
-                    placeholder = { Text("Paste OpenLDBWS token…", fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                if (tokenInput.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Token saved on device • Used for National Rail stations",
-                        color = colors.livePositive,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(22.dp))
-
-        // Status section
-        SectionLabel(text = "LIVE STATUS")
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.cardSurface,
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        LivePulseDot(
-                            color = if (uiState.userGpsLocation != null) colors.livePositive else colors.delayWarning,
-                            sizeDp = 8
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = if (uiState.isDarkMode) {
+                                listOf(Color(0x2834D399), Color(0x1838BDF8), Color(0x1A6366F1))
+                            } else {
+                                listOf(Color(0x16059669), Color(0x100284C7), Color(0x0D6366F1))
+                            }
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "GPS Location",
-                            color = colors.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Text(
-                        text = uiState.userGpsLocation?.let {
-                            "Active (±${it.accuracyMeters.roundToInt()} m)"
-                        } ?: if (uiState.hasLocationPermission) "Acquiring…" else "Disabled",
-                        color = colors.textSecondary,
-                        fontSize = 13.sp
                     )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(
-                    label = "Nearby Stops",
-                    value = if (uiState.hasRealStopsLoaded) "${uiState.stops.size} live stops" else "Waiting for fix"
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(22.dp))
-
-        // About section
-        SectionLabel(text = "ABOUT")
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.cardSurface,
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+                    .padding(16.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -338,53 +131,786 @@ fun OptionsScreen(
                         painter = painterResource(id = R.drawable.horizon_logo),
                         contentDescription = "Horizon Travel Times logo",
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(54.dp)
                             .clip(RoundedCornerShape(14.dp))
                     )
                     Spacer(modifier = Modifier.width(14.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Horizon Travel Times",
                             color = colors.textPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Version 1.3.1 • London Live Transit",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatusChip(
+                                text = "v$currentVersionName • Build $currentVersionCode",
+                                bg = colors.cardElevated,
+                                fg = colors.textSecondary,
+                                border = colors.cardBorder
+                            )
+                            StatusChip(
+                                text = uiState.userGpsLocation?.let {
+                                    "GPS ±${it.accuracyMeters.roundToInt()}m"
+                                } ?: if (uiState.hasLocationPermission) "Acquiring…" else "No GPS",
+                                bg = if (uiState.userGpsLocation != null) colors.chipSelectedBg else colors.cardElevated,
+                                fg = if (uiState.userGpsLocation != null) colors.livePositive else colors.delayWarning,
+                                border = if (uiState.userGpsLocation != null) colors.chipSelectedBorder else colors.cardBorder,
+                                leadingDot = true
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "App Name", value = "Bus Live Times")
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Version", value = "1.3.1 (Build 5)")
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Package", value = "com.buslivetimes.app")
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Live Bus Feed", value = "TfL Unified API")
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Fallback Stops", value = "OpenStreetMap Overpass")
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Map Tiles", value = "© OpenStreetMap (osmdroid)")
             }
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+
+        // 1. APPEARANCE — Visual theme swatch cards
+        SectionLabel(text = "APPEARANCE")
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsCard {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = "App Theme",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Remembered automatically across app updates",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ThemeSwatchTile(
+                        title = "Horizon",
+                        subtitle = "Default",
+                        bgColor = Color(0xFF0A0F1E),
+                        accentA = Color(0xFF34D399),
+                        accentB = Color(0xFF38BDF8),
+                        selected = uiState.themeMode == AppThemeMode.HORIZON,
+                        onClick = { onSelectThemeMode(AppThemeMode.HORIZON) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeSwatchTile(
+                        title = "Light",
+                        subtitle = "Bright",
+                        bgColor = Color(0xFFF8FAFC),
+                        accentA = Color(0xFF059669),
+                        accentB = Color(0xFF2563EB),
+                        selected = uiState.themeMode == AppThemeMode.LIGHT,
+                        onClick = { onSelectThemeMode(AppThemeMode.LIGHT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeSwatchTile(
+                        title = "OLED Dark",
+                        subtitle = "Pure Black",
+                        bgColor = Color(0xFF050807),
+                        accentA = Color(0xFF34D399),
+                        accentB = Color(0xFF6366F1),
+                        selected = uiState.themeMode == AppThemeMode.OLED_DARK,
+                        onClick = { onSelectThemeMode(AppThemeMode.OLED_DARK) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 2. MAP & TRANSIT — Grouped toggles with tinted icon badges
+        SectionLabel(text = "MAP & TRANSIT")
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsCard {
+            ToggleSettingsRow(
+                icon = TransitIcons.Bus,
+                iconTint = if (uiState.showLiveBusesOnMap) colors.livePositive else colors.textSecondary,
+                iconBg = if (uiState.showLiveBusesOnMap) colors.chipSelectedBg else colors.cardElevated,
+                title = "Live Buses on Map",
+                subtitle = "Track approaching buses with live heading arrow",
+                checked = uiState.showLiveBusesOnMap,
+                onCheckedChange = { onToggleShowLiveBuses() },
+                activeTrackColor = colors.livePositive,
+                activeThumbColor = Color(0xFF042218)
+            )
+            CardHairline()
+            ToggleSettingsRow(
+                icon = TransitIcons.ClockBoard,
+                iconTint = if (uiState.showTrainStations) Color(0xFF6366F1) else colors.textSecondary,
+                iconBg = if (uiState.showTrainStations) Color(0x226366F1) else colors.cardElevated,
+                title = "Train Stations Overlay",
+                subtitle = "National Rail, Tube, Overground & Elizabeth line",
+                checked = uiState.showTrainStations,
+                onCheckedChange = { onToggleShowTrainStations() },
+                activeTrackColor = Color(0xFF6366F1),
+                activeThumbColor = Color.White
+            )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 3. HOME SCREEN WIDGET — Clean collapsible card
+        SectionLabel(text = "HOME SCREEN WIDGET")
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsCard {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { widgetExpanded = !widgetExpanded }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBadge(
+                        icon = TransitIcons.BookmarkFilled,
+                        tint = Color(0xFF38BDF8),
+                        bg = Color(0x2038BDF8)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Horizon Live Stop Widget",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val activeStop = savedStops.firstOrNull {
+                            it.id == (pinnedWidgetStopId ?: savedStops.firstOrNull()?.id)
+                        }
+                        Text(
+                            text = activeStop?.name ?: "Save a stop to pin it to your home screen",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = if (widgetExpanded) "Hide" else "Edit",
+                        color = colors.livePositive,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                AnimatedVisibility(visible = widgetExpanded) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                    ) {
+                        CardHairline()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (savedStops.isEmpty()) {
+                            Text(
+                                text = "Bookmark a stop on the Map or Times tab first, then add the 'Horizon Live Stop' widget from your home screen.",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        } else {
+                            savedStops.forEach { stop ->
+                                val isSelected = (pinnedWidgetStopId ?: savedStops.first().id) == stop.id
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            pinnedWidgetStopId = stop.id
+                                            AppPreferences.setWidgetStopId(context, stop.id)
+                                            HorizonStopWidgetProvider.triggerRefresh(context)
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) colors.chipSelectedBg else colors.cardElevated,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) colors.chipSelectedBorder else colors.cardBorder
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append(stop.name)
+                                                if (!stop.stopLetter.isNullOrBlank()) append(" (${stop.stopLetter})")
+                                            },
+                                            color = if (isSelected) colors.chipSelectedText else colors.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isSelected) "Pinned" else "Pin",
+                                            color = if (isSelected) colors.chipSelectedText else colors.textSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = { HorizonStopWidgetProvider.triggerRefresh(context) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.cardElevated,
+                                    contentColor = colors.textPrimary
+                                )
+                            ) {
+                                Text(
+                                    text = "Refresh Widget Now",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 4. DATA & API KEYS — Collapsible so page stays tidy
+        var tokenInput by remember(uiState.nationalRailToken) { mutableStateOf(uiState.nationalRailToken) }
+        var bodsInput by remember(uiState.bodsApiKey) { mutableStateOf(uiState.bodsApiKey) }
+        val configuredCount = listOf(tokenInput, bodsInput).count { it.isNotBlank() }
+
+        SectionLabel(text = "DATA & API KEYS")
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsCard {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { apiKeysExpanded = !apiKeysExpanded }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBadge(
+                        icon = TransitIcons.RoutePlan,
+                        tint = Color(0xFF6366F1),
+                        bg = Color(0x226366F1)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Optional Live Feeds",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "National Rail & UK BODS keys • $configuredCount of 2 saved",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    StatusChip(
+                        text = if (apiKeysExpanded) "Done" else "Configure",
+                        bg = if (configuredCount > 0) colors.chipSelectedBg else colors.cardElevated,
+                        fg = if (configuredCount > 0) colors.livePositive else colors.textSecondary,
+                        border = if (configuredCount > 0) colors.chipSelectedBorder else colors.cardBorder
+                    )
+                }
+
+                AnimatedVisibility(visible = apiKeysExpanded) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
+                    ) {
+                        CardHairline()
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "National Rail LDBWS Token",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (tokenInput.isNotBlank()) "Saved ✓" else "Optional",
+                                color = if (tokenInput.isNotBlank()) colors.livePositive else colors.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Free token from raildata.org.uk for Southeastern & Thameslink trains.",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = {
+                                tokenInput = it
+                                onSaveNationalRailToken(it)
+                            },
+                            placeholder = { Text("Paste OpenLDBWS token…", fontSize = 13.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        CardHairline()
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "UK BODS API Key",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (bodsInput.isNotBlank()) "Saved ✓" else "Optional",
+                                color = if (bodsInput.isNotBlank()) colors.livePositive else colors.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Free key from data.bus-data.dft.gov.uk for outside-London buses.",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = bodsInput,
+                            onValueChange = {
+                                bodsInput = it
+                                onSaveBodsApiKey(it)
+                            },
+                            placeholder = { Text("Paste BODS API key…", fontSize = 13.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 5. UPDATES & STATUS
+        SectionLabel(text = "UPDATES & STATUS")
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsCard {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBadge(
+                        icon = TransitIcons.Refresh,
+                        tint = colors.livePositive,
+                        bg = colors.chipSelectedBg
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Manual GitHub Update",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Checks only when you tap below (no auto-update)",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        if (isCheckingUpdate || isDownloadingUpdate) return@Button
+                        scope.launch {
+                            isCheckingUpdate = true
+                            updateStatusText = null
+                            availableRelease = null
+                            val res = GitHubUpdateChecker.checkLatestRelease()
+                            res.onSuccess { release ->
+                                if (GitHubUpdateChecker.isNewerVersion(release.versionClean, currentVersionName)) {
+                                    availableRelease = release
+                                    updateStatusText = "Update available: ${release.tagName}"
+                                } else {
+                                    updateStatusText = "You're up to date (latest: ${release.tagName})"
+                                }
+                            }.onFailure { err ->
+                                updateStatusText = "Could not check GitHub: ${err.message ?: "network error"}"
+                            }
+                            isCheckingUpdate = false
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.accentCta,
+                        contentColor = colors.onAccentCta
+                    )
+                ) {
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            color = colors.onAccentCta,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Text(
+                            text = "Check for Updates",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (updateStatusText != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = updateStatusText!!,
+                        color = if (availableRelease != null) colors.livePositive else colors.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                val release = availableRelease
+                if (release != null) {
+                    if (release.releaseNotes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = release.releaseNotes.take(240),
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            if (isDownloadingUpdate) return@Button
+                            val apkUrl = release.apkDownloadUrl
+                            if (apkUrl.isNullOrBlank()) {
+                                GitHubUpdateChecker.openReleasePage(context, release.htmlUrl)
+                                return@Button
+                            }
+                            scope.launch {
+                                isDownloadingUpdate = true
+                                downloadProgress = 0
+                                val res = GitHubUpdateChecker.downloadApk(context, apkUrl) { pct ->
+                                    downloadProgress = pct
+                                }
+                                isDownloadingUpdate = false
+                                res.onSuccess { file ->
+                                    val launched = GitHubUpdateChecker.launchApkInstaller(context, file)
+                                    updateStatusText = if (launched) {
+                                        "Installer opened for ${release.tagName}"
+                                    } else {
+                                        "Allow 'Install unknown apps', then tap Download again."
+                                    }
+                                }.onFailure { err ->
+                                    updateStatusText = "Download failed: ${err.message ?: "error"}"
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.livePositive,
+                            contentColor = Color(0xFF042218)
+                        )
+                    ) {
+                        Text(
+                            text = when {
+                                isDownloadingUpdate -> "Downloading… $downloadProgress%"
+                                release.apkDownloadUrl != null -> "Download & Install ${release.tagName}"
+                                else -> "Open ${release.tagName} on GitHub"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                CardHairline()
+                Spacer(modifier = Modifier.height(10.dp))
+                InfoRow(
+                    label = "Nearby Stops Loaded",
+                    value = if (uiState.hasRealStopsLoaded) "${uiState.stops.size} live stops" else "Waiting for fix"
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // 6. ABOUT
+        SectionLabel(text = "ABOUT")
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsCard {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                InfoRow(label = "App Name", value = "Bus Live Times")
+                AboutDivider()
+                InfoRow(label = "Package", value = "com.buslivetimes.app")
+                AboutDivider()
+                InfoRow(label = "Live Bus Feed", value = "TfL Unified API")
+                AboutDivider()
+                InfoRow(label = "Vehicle GPS", value = "bustimes.org / BODS")
+                AboutDivider()
+                InfoRow(label = "Fallback Stops", value = "OpenStreetMap Overpass")
+                AboutDivider()
+                InfoRow(label = "Map Tiles", value = "© OpenStreetMap")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    val colors = TransitTheme.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, colors.cardBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CardHairline() {
+    HorizontalDivider(
+        color = TransitTheme.colors.cardBorder,
+        thickness = 0.6.dp
+    )
+}
+
+@Composable
+private fun AboutDivider() {
+    Spacer(modifier = Modifier.height(9.dp))
+    CardHairline()
+    Spacer(modifier = Modifier.height(9.dp))
+}
+
+@Composable
+private fun IconBadge(
+    icon: ImageVector,
+    tint: Color,
+    bg: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
+private fun StatusChip(
+    text: String,
+    bg: Color,
+    fg: Color,
+    border: Color,
+    leadingDot: Boolean = false
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (leadingDot) {
+                LivePulseDot(color = fg, sizeDp = 6)
+                Spacer(modifier = Modifier.width(5.dp))
+            }
+            Text(
+                text = text,
+                color = fg,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatchTile(
+    title: String,
+    subtitle: String,
+    bgColor: Color,
+    accentA: Color,
+    accentB: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = TransitTheme.colors
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() },
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) colors.chipSelectedBg else colors.cardElevated,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) colors.livePositive else colors.cardBorder
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bgColor)
+                    .border(0.6.dp, colors.cardBorder, RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(accentA)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(accentB)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(7.dp))
+            Text(
+                text = title,
+                color = if (selected) colors.chipSelectedText else colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Text(
+                text = if (selected) "Active" else subtitle,
+                color = if (selected) colors.livePositive else colors.textSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToggleSettingsRow(
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    activeTrackColor: Color,
+    activeThumbColor: Color
+) {
+    val colors = TransitTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconBadge(icon = icon, tint = iconTint, bg = iconBg)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                fontSize = 12.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = activeThumbColor,
+                checkedTrackColor = activeTrackColor,
+                uncheckedBorderColor = colors.cardBorder
+            )
+        )
     }
 }
 
@@ -411,13 +937,13 @@ private fun InfoRow(label: String, value: String) {
         Text(
             text = label,
             color = colors.textPrimary,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium
         )
         Text(
             text = value,
             color = colors.textSecondary,
-            fontSize = 13.sp
+            fontSize = 12.sp
         )
     }
 }

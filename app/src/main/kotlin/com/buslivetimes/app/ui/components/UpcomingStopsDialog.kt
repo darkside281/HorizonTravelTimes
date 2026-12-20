@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,8 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +50,9 @@ import com.buslivetimes.app.data.OrderedRouteStop
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.TflTransitClient
 import com.buslivetimes.app.ui.theme.TransitTheme
+import java.util.Calendar
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpcomingStopsDialog(
     stop: RouteStop,
@@ -54,12 +61,21 @@ fun UpcomingStopsDialog(
     val colors = TransitTheme.colors
     val routes = stop.servingRoutes.ifEmpty { listOf("229") }
     var selectedRoute by remember(stop.id) { mutableStateOf(routes.first()) }
+    var selectedMode by remember { mutableIntStateOf(0) } // 0 = Stops, 1 = Timetable
     var isLoading by remember { mutableStateOf(true) }
     var upcomingStops by remember { mutableStateOf<List<OrderedRouteStop>>(emptyList()) }
+    var scheduleName by remember { mutableStateOf("") }
+    var timetableTimes by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    LaunchedEffect(stop.id, selectedRoute) {
+    LaunchedEffect(stop.id, selectedRoute, selectedMode) {
         isLoading = true
-        upcomingStops = TflTransitClient.fetchUpcomingStopsAfter(selectedRoute, stop.id)
+        if (selectedMode == 0) {
+            upcomingStops = TflTransitClient.fetchUpcomingStopsAfter(selectedRoute, stop.id)
+        } else {
+            val (name, times) = TflTransitClient.fetchStopTimetable(selectedRoute, stop.id)
+            scheduleName = name
+            timetableTimes = times
+        }
         isLoading = false
     }
 
@@ -70,7 +86,7 @@ fun UpcomingStopsDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .heightIn(max = 560.dp),
+                .heightIn(max = 580.dp),
             shape = RoundedCornerShape(24.dp),
             color = colors.cardSurface,
             border = BorderStroke(1.dp, colors.cardBorder),
@@ -93,7 +109,11 @@ fun UpcomingStopsDialog(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Stops after this stop • Route $selectedRoute",
+                            text = if (selectedMode == 0) {
+                                "Stops after this stop • Route $selectedRoute"
+                            } else {
+                                "Today's timetable • Route $selectedRoute"
+                            },
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
@@ -108,9 +128,40 @@ fun UpcomingStopsDialog(
                     }
                 }
 
+                // Stops / Timetable mode switcher
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.cardElevated)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("Stops", "Timetable").forEachIndexed { idx, label ->
+                        val active = selectedMode == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) colors.accentCta else colors.cardElevated)
+                                .clickable { selectedMode = idx }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) colors.onAccentCta else colors.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
                 // Route switcher pills
                 if (routes.size > 1) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(routes) { routeNum ->
                             val selected = routeNum == selectedRoute
@@ -119,15 +170,15 @@ fun UpcomingStopsDialog(
                                     .clip(RoundedCornerShape(999.dp))
                                     .clickable { selectedRoute = routeNum },
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (selected) colors.accentCta else colors.cardElevated,
+                                color = if (selected) colors.chipSelectedBg else colors.cardElevated,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (selected) colors.accentCta else colors.cardBorder
+                                    if (selected) colors.chipSelectedBorder else colors.cardBorder
                                 )
                             ) {
                                 Text(
                                     text = routeNum,
-                                    color = if (selected) colors.onAccentCta else colors.textPrimary,
+                                    color = if (selected) colors.chipSelectedText else colors.textPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -137,7 +188,7 @@ fun UpcomingStopsDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = colors.cardBorder, thickness = 0.7.dp)
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -157,10 +208,86 @@ fun UpcomingStopsDialog(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "Loading Route $selectedRoute stops…",
+                                    text = if (selectedMode == 0) {
+                                        "Loading Route $selectedRoute stops…"
+                                    } else {
+                                        "Loading Route $selectedRoute timetable…"
+                                    },
                                     color = colors.textSecondary,
                                     fontSize = 12.sp
                                 )
+                            }
+                        }
+                    }
+
+                    selectedMode == 1 -> {
+                        if (timetableTimes.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No TfL timetable available for Route $selectedRoute at this stop.",
+                                    color = colors.textSecondary,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        } else {
+                            val now = Calendar.getInstance()
+                            val nowTotalMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+                            val nextIdx = timetableTimes.indexOfFirst { hhmm ->
+                                val parts = hhmm.split(":")
+                                val mins = (parts.getOrNull(0)?.toIntOrNull() ?: 0) * 60 +
+                                    (parts.getOrNull(1)?.toIntOrNull() ?: 0)
+                                mins >= nowTotalMin
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 380.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                if (scheduleName.isNotBlank()) {
+                                    Text(
+                                        text = scheduleName,
+                                        color = colors.livePositive,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    timetableTimes.forEachIndexed { idx, timeStr ->
+                                        val isNext = idx == nextIdx
+                                        val isPast = nextIdx >= 0 && idx < nextIdx
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isNext) colors.livePositive else colors.cardElevated,
+                                            border = BorderStroke(
+                                                0.8.dp,
+                                                if (isNext) colors.livePositive else colors.cardBorder
+                                            )
+                                        ) {
+                                            Text(
+                                                text = timeStr,
+                                                color = when {
+                                                    isNext -> androidx.compose.ui.graphics.Color(0xFF042218)
+                                                    isPast -> colors.textSecondary.copy(alpha = 0.45f)
+                                                    else -> colors.textPrimary
+                                                },
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isNext) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -196,7 +323,6 @@ fun UpcomingStopsDialog(
                                         .padding(vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    // Vertical timeline rail + dot
                                     Column(
                                         modifier = Modifier.width(24.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
