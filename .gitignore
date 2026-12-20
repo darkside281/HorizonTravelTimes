@@ -1,6 +1,10 @@
 *.iml
 .gradle
 /local.properties
+*.jks
+*.keystore
+keystore/
+keystore.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -14,3 +18,7 @@ app/build
 .externalNativeBuild
 .cxx
 local.properties
+*.jks
+*.keystore
+keystore/
+keystore.properties

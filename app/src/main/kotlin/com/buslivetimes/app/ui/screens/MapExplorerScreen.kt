@@ -515,6 +515,26 @@ fun MapExplorerScreen(
                                 }
                             }
                         }
+                    } else if (stopArrivals.isEmpty()) {
+                        item {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.cardElevated,
+                                border = BorderStroke(1.dp, colors.cardBorder)
+                            ) {
+                                Text(
+                                    text = if (uiState.isRefreshingArrivals) {
+                                        "Checking live departures for ${selectedStop.name}…"
+                                    } else {
+                                        "No live buses due at ${selectedStop.name} right now."
+                                    },
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
                     } else {
                         items(stopArrivals, key = { it.id }) { arrival ->
                             MapArrivalCard(

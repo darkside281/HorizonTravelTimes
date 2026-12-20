@@ -171,7 +171,7 @@ data class TransitUiState(
                         arrival.stopName.lowercase().contains(q) ||
                         arrival.bay.lowercase().contains(q)
                 } else {
-                    arrival.stopId == selectedStopId || arrival.isNearby
+                    arrival.stopId == selectedStopId
                 }
                 val matchesRouteFilter = routeFilter.isNullOrEmpty() ||
                     arrival.routeNumber.uppercase() in routeFilter.map { it.uppercase() }
