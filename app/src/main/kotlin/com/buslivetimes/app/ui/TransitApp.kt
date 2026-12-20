@@ -34,9 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buslivetimes.app.data.MainTab
 import com.buslivetimes.app.data.RouteStop
+import com.buslivetimes.app.data.StopSearchSuggestion
 import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.main.TransitUiState
 import com.buslivetimes.app.ui.screens.BusDetailScreen
+import com.buslivetimes.app.ui.screens.JourneyPlannerScreen
 import com.buslivetimes.app.ui.screens.LiveBoardScreen
 import com.buslivetimes.app.ui.screens.MapExplorerScreen
 import com.buslivetimes.app.ui.screens.OptionsScreen
@@ -62,7 +64,11 @@ fun TransitApp(
     onOpenSavedStopOnMap: (RouteStop) -> Unit = {},
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
-    onToggleRouteFilter: (String) -> Unit = {}
+    onToggleRouteFilter: (String) -> Unit = {},
+    onSaveNationalRailToken: (String) -> Unit = {},
+    onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
+    onRefreshBoardAndStatuses: () -> Unit = {},
+    onRefreshAllSaved: () -> Unit = {}
 ) {
     val detail = uiState.detailArrival
 
@@ -87,9 +93,12 @@ fun TransitApp(
                 isSaved = activeDetail.id in uiState.savedIds,
                 isTracked = activeDetail.id == uiState.trackedArrivalId,
                 isDarkMode = uiState.isDarkMode,
+                isRefreshing = uiState.isRefreshingArrivals,
+                lastUpdatedSecondsAgo = uiState.lastUpdatedSecondsAgo,
                 onToggleDarkMode = onToggleDarkMode,
                 onToggleSave = { onToggleSave(activeDetail.id) },
                 onToggleTrack = { onToggleTrack(activeDetail.id) },
+                onManualRefresh = onManualRefresh,
                 onBack = onCloseDetail
             )
         } else {
@@ -120,7 +129,8 @@ fun TransitApp(
                             },
                             onRequestLocation = onRequestLocation,
                             onManualRefresh = onManualRefresh,
-                            onToggleRouteFilter = onToggleRouteFilter
+                            onToggleRouteFilter = onToggleRouteFilter,
+                            onSelectSearchSuggestion = onSelectSearchSuggestion
                         )
 
                         MainTab.LIVE_BOARD -> LiveBoardScreen(
@@ -131,20 +141,26 @@ fun TransitApp(
                             onSelectFilter = onSelectFilter,
                             onToggleSave = onToggleSave,
                             onOpenDetail = onOpenDetail,
-                            onManualRefresh = onManualRefresh
+                            onManualRefresh = onRefreshBoardAndStatuses
+                        )
+
+                        MainTab.PLAN -> JourneyPlannerScreen(
+                            uiState = uiState
                         )
 
                         MainTab.SAVED -> SavedStopsScreen(
                             uiState = uiState,
                             onOpenStopOnMap = onOpenSavedStopOnMap,
-                            onRemoveSavedStop = onToggleSaveStop
+                            onRemoveSavedStop = onToggleSaveStop,
+                            onRefreshAllSaved = onRefreshAllSaved
                         )
 
                         MainTab.OPTIONS -> OptionsScreen(
                             uiState = uiState,
                             onToggleDarkMode = onToggleDarkMode,
                             onToggleShowLiveBuses = onToggleShowLiveBuses,
-                            onToggleShowTrainStations = onToggleShowTrainStations
+                            onToggleShowTrainStations = onToggleShowTrainStations,
+                            onSaveNationalRailToken = onSaveNationalRailToken
                         )
                     }
                 }
@@ -178,6 +194,7 @@ private fun TransitBottomBar(
                 val icon = when (tab) {
                     MainTab.MAP -> TransitIcons.Map
                     MainTab.LIVE_BOARD -> TransitIcons.ClockBoard
+                    MainTab.PLAN -> TransitIcons.RoutePlan
                     MainTab.SAVED -> if (selected) TransitIcons.BookmarkFilled else TransitIcons.BookmarkOutline
                     MainTab.OPTIONS -> TransitIcons.Menu
                 }
@@ -185,9 +202,9 @@ private fun TransitBottomBar(
 
                 Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -196,7 +213,7 @@ private fun TransitBottomBar(
                             .background(
                                 if (selected) colors.chipSelectedBg else androidx.compose.ui.graphics.Color.Transparent
                             )
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

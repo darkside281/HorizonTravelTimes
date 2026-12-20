@@ -317,4 +317,30 @@ object TransitIcons {
             }
         }.build()
     }
+
+    val RoutePlan: ImageVector by lazy {
+        ImageVector.Builder("RoutePlan", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 4f)
+                arcToRelative(2.2f, 2.2f, 0f, true, false, 0f, 4.4f)
+                arcToRelative(2.2f, 2.2f, 0f, true, false, 0f, -4.4f)
+                close()
+                moveTo(18f, 15.6f)
+                arcToRelative(2.2f, 2.2f, 0f, true, false, 0f, 4.4f)
+                arcToRelative(2.2f, 2.2f, 0f, true, false, 0f, -4.4f)
+                close()
+                moveTo(8.2f, 6.2f)
+                lineTo(14.5f, 6.2f)
+                curveTo(17.5f, 6.2f, 17.5f, 11.8f, 12f, 11.8f)
+                curveTo(6.5f, 11.8f, 6.5f, 17.8f, 9.5f, 17.8f)
+                lineTo(15.8f, 17.8f)
+            }
+        }.build()
+    }
 }

@@ -53,9 +53,12 @@ fun BusDetailScreen(
     isSaved: Boolean,
     isTracked: Boolean,
     isDarkMode: Boolean,
+    isRefreshing: Boolean = false,
+    lastUpdatedSecondsAgo: Int = 0,
     onToggleDarkMode: () -> Unit,
     onToggleSave: () -> Unit,
     onToggleTrack: () -> Unit,
+    onManualRefresh: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -103,6 +106,14 @@ fun BusDetailScreen(
                     text = "${arrival.routeName} • ${arrival.bay}",
                     color = colors.textSecondary,
                     fontSize = 12.sp
+                )
+            }
+            IconButton(onClick = onManualRefresh, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = TransitIcons.Refresh,
+                    contentDescription = "Refresh live bus time",
+                    tint = if (isRefreshing) accentColor else colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(onClick = onToggleDarkMode, modifier = Modifier.size(36.dp)) {
@@ -156,6 +167,16 @@ fun BusDetailScreen(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+                val remMin = arrival.etaSeconds / 60
+                val remSec = arrival.etaSeconds % 60
+                Text(
+                    text = if (arrival.etaSeconds <= 0) "Due now" else "%dm %02ds".format(remMin, remSec),
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+
                 Spacer(modifier = Modifier.height(8.dp))
                 StatusPill(status = arrival.status)
                 Spacer(modifier = Modifier.height(14.dp))
@@ -170,6 +191,16 @@ fun BusDetailScreen(
                         fontWeight = FontWeight.Medium
                     )
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (isRefreshing) {
+                        "Refreshing live TfL data…"
+                    } else {
+                        "Updated ${lastUpdatedSecondsAgo}s ago • Auto-refresh 15s"
+                    },
+                    color = colors.textSecondary.copy(alpha = 0.78f),
+                    fontSize = 11.sp
+                )
             }
         }
 

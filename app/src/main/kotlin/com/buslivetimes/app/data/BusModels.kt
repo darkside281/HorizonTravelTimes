@@ -23,9 +23,42 @@ enum class BoardFilter(val label: String) {
 enum class MainTab(val label: String) {
     MAP("Map"),
     LIVE_BOARD("Times"),
+    PLAN("Plan"),
     SAVED("Saved"),
     OPTIONS("Options")
 }
+
+data class ServiceLineStatus(
+    val id: String,
+    val name: String,
+    val modeName: String,
+    val statusSeverityDescription: String,
+    val reason: String? = null
+)
+
+data class StopSearchSuggestion(
+    val id: String,
+    val name: String,
+    val modes: List<String>,
+    val latitude: Double,
+    val longitude: Double
+)
+
+data class JourneyLeg(
+    val modeName: String,
+    val lineName: String,
+    val instruction: String,
+    val durationMinutes: Int,
+    val departureName: String,
+    val arrivalName: String
+)
+
+data class PlannedJourney(
+    val durationMinutes: Int,
+    val startTime: String,
+    val arrivalTime: String,
+    val legs: List<JourneyLeg>
+)
 
 data class MapPoint(val x: Float, val y: Float)
 

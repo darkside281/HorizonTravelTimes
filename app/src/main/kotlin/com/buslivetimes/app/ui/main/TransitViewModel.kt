@@ -9,13 +9,17 @@ import com.buslivetimes.app.data.BusRoute
 import com.buslivetimes.app.data.GeoCoord
 import com.buslivetimes.app.data.LiveBusMarker
 import com.buslivetimes.app.data.MainTab
+import com.buslivetimes.app.data.NationalRailClient
 import com.buslivetimes.app.data.OverpassBusStopClient
 import com.buslivetimes.app.data.RouteSequenceData
 import com.buslivetimes.app.data.RouteStop
+import com.buslivetimes.app.data.ServiceLineStatus
+import com.buslivetimes.app.data.StopSearchSuggestion
 import com.buslivetimes.app.data.TflTransitClient
 import com.buslivetimes.app.data.TransitSampleData
 import com.buslivetimes.app.data.UserGpsLocation
 import com.buslivetimes.app.data.VehicleLiveFix
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +34,7 @@ data class TransitUiState(
     val isDarkMode: Boolean = false,
     val showLiveBusesOnMap: Boolean = true,
     val showTrainStations: Boolean = true,
+    val nationalRailToken: String = "",
     val selectedTab: MainTab = MainTab.MAP,
     val searchQuery: String = "",
     val selectedStopId: String = "central",
@@ -53,7 +58,10 @@ data class TransitUiState(
     val lastUpdatedSecondsAgo: Int = 0,
     val stopsErrorMessage: String? = null,
     val hasRealStopsLoaded: Boolean = false,
-    val mapRecenterTrigger: Int = 0
+    val mapRecenterTrigger: Int = 0,
+    val serviceStatuses: List<ServiceLineStatus> = emptyList(),
+    val searchSuggestions: List<StopSearchSuggestion> = emptyList(),
+    val isRefreshingSaved: Boolean = false
 ) {
     val selectedStop: RouteStop
         get() = stops.firstOrNull { it.id == selectedStopId } ?: savedStops.firstOrNull { it.id == selectedStopId } ?: stops.first()
@@ -210,9 +218,69 @@ class TransitViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(TransitUiState())
     val uiState: StateFlow<TransitUiState> = _uiState.asStateFlow()
 
+    private var searchJob: Job? = null
+
     init {
         startLiveTicker()
         startAutoRefreshPolling()
+        refreshServiceStatuses()
+    }
+
+    fun refreshServiceStatuses() {
+        viewModelScope.launch {
+            TflTransitClient.fetchServiceStatuses().onSuccess { statuses ->
+                _uiState.update { it.copy(serviceStatuses = statuses) }
+            }
+        }
+    }
+
+    fun refreshBoardAndStatuses() {
+        manualRefreshSelectedStop()
+        refreshServiceStatuses()
+    }
+
+    fun refreshAllSavedStops() {
+        val saved = _uiState.value.savedStops
+        if (saved.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingSaved = true) }
+            saved.forEach { stop ->
+                if (!stop.id.startsWith("osm_")) {
+                    val result = TflTransitClient.fetchLiveArrivals(stop)
+                    result.onSuccess { fresh ->
+                        _uiState.update { state ->
+                            val others = state.arrivals.filter { it.stopId != stop.id && !it.id.startsWith("a") }
+                            state.copy(
+                                arrivals = (others + fresh).sortedBy { it.etaSeconds },
+                                lastUpdatedSecondsAgo = 0
+                            )
+                        }
+                    }
+                }
+            }
+            _uiState.update { it.copy(isRefreshingSaved = false) }
+        }
+    }
+
+    fun selectSearchSuggestion(suggestion: StopSearchSuggestion) {
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                searchSuggestions = emptyList(),
+                selectedTab = MainTab.MAP
+            )
+        }
+        val loc = UserGpsLocation(
+            latitude = suggestion.latitude,
+            longitude = suggestion.longitude,
+            accuracyMeters = 15f,
+            provider = "search"
+        )
+        updateUserLocation(loc, forceRefresh = true)
+    }
+
+    fun clearSearchSuggestions() {
+        _uiState.update { it.copy(searchSuggestions = emptyList()) }
     }
 
     private fun startLiveTicker() {
@@ -324,6 +392,15 @@ class TransitViewModel : ViewModel() {
         }
     }
 
+    fun setNationalRailToken(token: String) {
+        val clean = token.trim()
+        _uiState.update { it.copy(nationalRailToken = clean) }
+        val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
+        if (current != null && current.isTrainStation && clean.isNotEmpty()) {
+            refreshArrivalsForStop(current)
+        }
+    }
+
     fun toggleShowTrainStations(): Boolean {
         val next = !_uiState.value.showTrainStations
         setShowTrainStations(next)
@@ -401,10 +478,25 @@ class TransitViewModel : ViewModel() {
 
     fun selectTab(tab: MainTab) {
         _uiState.update { it.copy(selectedTab = tab) }
+        if (tab == MainTab.SAVED) {
+            refreshAllSavedStops()
+        }
     }
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        if (query.trim().length < 2) {
+            _uiState.update { it.copy(searchSuggestions = emptyList()) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(280L)
+            val res = TflTransitClient.searchStopPoints(query)
+            res.onSuccess { matches ->
+                _uiState.update { it.copy(searchSuggestions = matches) }
+            }
+        }
     }
 
     fun selectStop(stopId: String) {
@@ -463,6 +555,15 @@ class TransitViewModel : ViewModel() {
 
     fun openDetail(arrivalId: String) {
         _uiState.update { it.copy(detailArrivalId = arrivalId) }
+        val bus = _uiState.value.arrivals.firstOrNull { it.id == arrivalId } ?: return
+        val stop = _uiState.value.stops.firstOrNull { it.id == bus.stopId }
+            ?: _uiState.value.savedStops.firstOrNull { it.id == bus.stopId }
+        if (stop != null && !stop.id.startsWith("osm_")) {
+            refreshArrivalsForStop(stop)
+        }
+        if (bus.vehicleId.isNotBlank()) {
+            refreshTrackedVehiclePosition(bus)
+        }
     }
 
     fun closeDetail() {
@@ -598,7 +699,19 @@ class TransitViewModel : ViewModel() {
     private fun refreshArrivalsForStop(stop: RouteStop, replaceAll: Boolean = false) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingArrivals = true) }
-            val result = TflTransitClient.fetchLiveArrivals(stop)
+
+            val nrToken = _uiState.value.nationalRailToken
+            val result = if (stop.isTrainStation && nrToken.isNotBlank()) {
+                val nrRes = NationalRailClient.fetchDepartures(stop, nrToken)
+                if (nrRes.isSuccess && nrRes.getOrNull().orEmpty().isNotEmpty()) {
+                    nrRes
+                } else {
+                    TflTransitClient.fetchLiveArrivals(stop)
+                }
+            } else {
+                TflTransitClient.fetchLiveArrivals(stop)
+            }
+
             result.onSuccess { freshArrivals ->
                 _uiState.update { state ->
                     val merged = if (replaceAll) {

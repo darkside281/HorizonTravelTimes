@@ -1,6 +1,7 @@
 package com.buslivetimes.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,17 +20,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.buslivetimes.app.R
 import com.buslivetimes.app.ui.components.LivePulseDot
 import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.main.TransitUiState
@@ -42,6 +51,7 @@ fun OptionsScreen(
     onToggleDarkMode: () -> Unit,
     onToggleShowLiveBuses: () -> Unit = {},
     onToggleShowTrainStations: () -> Unit = {},
+    onSaveNationalRailToken: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
@@ -213,6 +223,53 @@ fun OptionsScreen(
             }
         }
 
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // National Rail LDBWS Token input (stored locally, never committed)
+        var tokenInput by remember(uiState.nationalRailToken) { mutableStateOf(uiState.nationalRailToken) }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = colors.cardSurface,
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "National Rail LDBWS Token",
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Paste your free OpenLDBWS access token to pull live Southeastern/Thameslink departures in-app.",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = {
+                        tokenInput = it
+                        onSaveNationalRailToken(it)
+                    },
+                    placeholder = { Text("Paste OpenLDBWS token…", fontSize = 13.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                if (tokenInput.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Token saved on device • Used for National Rail stations",
+                        color = colors.livePositive,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(22.dp))
 
         // Status section
@@ -273,11 +330,41 @@ fun OptionsScreen(
             border = BorderStroke(1.dp, colors.cardBorder)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.horizon_logo),
+                        contentDescription = "Horizon Travel Times logo",
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = "Horizon Travel Times",
+                            color = colors.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Version 1.3 • London Live Transit",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
+                Spacer(modifier = Modifier.height(10.dp))
                 InfoRow(label = "App Name", value = "Bus Live Times")
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
                 Spacer(modifier = Modifier.height(10.dp))
-                InfoRow(label = "Version", value = "1.0")
+                InfoRow(label = "Version", value = "1.3 (Build 4)")
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
                 Spacer(modifier = Modifier.height(10.dp))

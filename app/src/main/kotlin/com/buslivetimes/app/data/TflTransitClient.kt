@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -408,6 +409,117 @@ object TflTransitClient {
             Log.e(TAG, "fetchLiveArrivals failed for ${stop.id}", err)
         }
     }
+
+    /**
+     * Fetches live TfL service status for Tube, Elizabeth line, Overground, DLR, and Tram.
+     */
+    suspend fun fetchServiceStatuses(): Result<List<ServiceLineStatus>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val urlStr = "https://api.tfl.gov.uk/Line/Mode/tube,elizabeth-line,overground,dlr,tram/Status"
+            val body = httpGet(urlStr)
+            val array = JSONArray(body)
+            val results = mutableListOf<ServiceLineStatus>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString("id")
+                val name = obj.optString("name")
+                val modeName = obj.optString("modeName")
+                val statuses = obj.optJSONArray("lineStatuses")
+                val first = statuses?.optJSONObject(0)
+                val desc = first?.optString("statusSeverityDescription").orEmpty().ifBlank { "Good Service" }
+                val reason = first?.optString("reason")?.takeIf { it.isNotBlank() }
+                if (name.isNotBlank()) {
+                    results.add(ServiceLineStatus(id, name, modeName, desc, reason))
+                }
+            }
+            // Show disrupted lines first, then good service
+            results.sortedBy { it.statusSeverityDescription.equals("Good Service", ignoreCase = true) }
+        }.onFailure { err ->
+            Log.e(TAG, "fetchServiceStatuses failed", err)
+        }
+    }
+
+    /**
+     * Searches any London stop, street, or station using TfL StopPoint/Search.
+     */
+    suspend fun searchStopPoints(query: String): Result<List<StopSearchSuggestion>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@runCatching emptyList()
+            val encoded = URLEncoder.encode(trimmed, "UTF-8")
+            val urlStr = "https://api.tfl.gov.uk/StopPoint/Search/$encoded?modes=bus,tube,elizabeth-line,overground,dlr,national-rail&maxResults=8"
+            val body = httpGet(urlStr)
+            val root = JSONObject(body)
+            val matches = root.optJSONArray("matches") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until matches.length()) {
+                    val m = matches.optJSONObject(i) ?: continue
+                    val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
+                    val lat = m.optDouble("lat", Double.NaN)
+                    val lon = m.optDouble("lon", Double.NaN)
+                    if (lat.isNaN() || lon.isNaN()) continue
+                    val modesArr = m.optJSONArray("modes")
+                    val modes = buildList {
+                        if (modesArr != null) {
+                            for (j in 0 until modesArr.length()) {
+                                add(modesArr.optString(j))
+                            }
+                        }
+                    }
+                    add(StopSearchSuggestion(id, name, modes, lat, lon))
+                }
+            }
+        }.onFailure { err ->
+            Log.e(TAG, "searchStopPoints failed", err)
+        }
+    }
+
+    /**
+     * Plans real TfL journeys between two coordinates ("lat,lon") or StopPoint IDs.
+     */
+    suspend fun fetchJourneys(fromParam: String, toParam: String): Result<List<PlannedJourney>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val encFrom = URLEncoder.encode(fromParam, "UTF-8")
+                val encTo = URLEncoder.encode(toParam, "UTF-8")
+                val urlStr = "https://api.tfl.gov.uk/Journey/JourneyResults/$encFrom/to/$encTo"
+                val body = httpGet(urlStr)
+                val root = JSONObject(body)
+                val journeysArr = root.optJSONArray("journeys") ?: return@runCatching emptyList()
+
+                buildList {
+                    for (i in 0 until minOf(journeysArr.length(), 4)) {
+                        val j = journeysArr.optJSONObject(i) ?: continue
+                        val duration = j.optInt("duration", 0)
+                        val startRaw = j.optString("startDateTime")
+                        val arrRaw = j.optString("arrivalDateTime")
+                        val startTime = startRaw.substringAfter("T").take(5)
+                        val arrivalTime = arrRaw.substringAfter("T").take(5)
+
+                        val legsArr = j.optJSONArray("legs")
+                        val legs = buildList {
+                            if (legsArr != null) {
+                                for (k in 0 until legsArr.length()) {
+                                    val l = legsArr.optJSONObject(k) ?: continue
+                                    val mode = l.optJSONObject("mode")?.optString("name").orEmpty().ifBlank { "walk" }
+                                    val routeOptions = l.optJSONArray("routeOptions")
+                                    val lineName = routeOptions?.optJSONObject(0)?.optString("name").orEmpty()
+                                    val instruction = l.optJSONObject("instruction")?.optString("summary").orEmpty()
+                                    val legDur = l.optInt("duration", 0)
+                                    val depName = l.optJSONObject("departurePoint")?.optString("commonName").orEmpty()
+                                    val arrName = l.optJSONObject("arrivalPoint")?.optString("commonName").orEmpty()
+                                    add(JourneyLeg(mode, lineName, instruction, legDur, depName, arrName))
+                                }
+                            }
+                        }
+                        add(PlannedJourney(duration, startTime, arrivalTime, legs))
+                    }
+                }
+            }.onFailure { err ->
+                Log.e(TAG, "fetchJourneys failed", err)
+            }
+        }
 
     private fun compassPointToDegrees(compass: String): Float? = when (compass.trim().uppercase()) {
         "N" -> 0f

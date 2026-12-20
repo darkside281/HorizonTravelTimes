@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
         viewModel.setShowTrainStations(AppPreferences.isShowTrainStationsEnabled(this))
         viewModel.setSavedStops(AppPreferences.loadSavedStops(this))
         viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(this))
+        viewModel.setNationalRailToken(AppPreferences.getNationalRailToken(this))
 
         enableEdgeToEdge()
         setContent {
@@ -140,7 +141,14 @@ class MainActivity : ComponentActivity() {
                     onToggleRouteFilter = { routeNum ->
                         val updated = viewModel.toggleRouteForSelectedStop(routeNum)
                         AppPreferences.saveSelectedRoutesByStop(context, updated)
-                    }
+                    },
+                    onSaveNationalRailToken = { token ->
+                        viewModel.setNationalRailToken(token)
+                        AppPreferences.setNationalRailToken(context, token)
+                    },
+                    onSelectSearchSuggestion = viewModel::selectSearchSuggestion,
+                    onRefreshBoardAndStatuses = viewModel::refreshBoardAndStatuses,
+                    onRefreshAllSaved = viewModel::refreshAllSavedStops
                 )
             }
         }

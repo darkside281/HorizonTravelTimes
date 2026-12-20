@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buslivetimes.app.data.LocationHelper
+import com.buslivetimes.app.data.StopSearchSuggestion
 import com.buslivetimes.app.ui.components.LivePulseDot
 import com.buslivetimes.app.ui.components.MapArrivalCard
 import com.buslivetimes.app.ui.components.OsmTransitMapView
@@ -70,6 +71,7 @@ fun MapExplorerScreen(
     onRequestLocation: () -> Unit,
     onManualRefresh: () -> Unit = {},
     onToggleRouteFilter: (String) -> Unit = {},
+    onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
@@ -173,17 +175,69 @@ fun MapExplorerScreen(
             }
         }
 
-        // Floating translucent search bar + instant Light / Dark toggle
-        FloatingSearchHeader(
-            query = uiState.searchQuery,
-            onQueryChange = onSearchChange,
-            isDarkMode = uiState.isDarkMode,
-            onToggleDarkMode = onToggleDarkMode,
+        // Floating translucent search bar + instant Light / Dark toggle + live TfL autocomplete dropdown (#4)
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-        )
+        ) {
+            FloatingSearchHeader(
+                query = uiState.searchQuery,
+                onQueryChange = onSearchChange,
+                isDarkMode = uiState.isDarkMode,
+                onToggleDarkMode = onToggleDarkMode
+            )
+
+            if (uiState.searchSuggestions.isNotEmpty() && uiState.searchQuery.trim().length >= 2) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.cardSurface,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    shadowElevation = if (colors.isDark) 0.dp else 8.dp
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        uiState.searchSuggestions.take(6).forEach { suggestion ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectSearchSuggestion(suggestion) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = TransitIcons.Search,
+                                    contentDescription = null,
+                                    tint = colors.livePositive,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = suggestion.name,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (suggestion.modes.isNotEmpty()) {
+                                        Text(
+                                            text = suggestion.modes.joinToString(" • "),
+                                            color = colors.textSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Bottom sheet: Nearest Stops switcher + Selected Stop Details + Live Arrivals
         Surface(
@@ -464,7 +518,11 @@ fun MapExplorerScreen(
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Text(
-                                        text = "National Rail live departures aren't included on TfL's free public /Arrivals API (only Tube, Overground, Elizabeth line & DLR).",
+                                        text = if (uiState.nationalRailToken.isBlank()) {
+                                            "Add your free National Rail OpenLDBWS token in Options to show live Southeastern/Thameslink times right inside the app, or use the quick links below:"
+                                        } else {
+                                            "No live departures returned right now. You can check the live boards directly below:"
+                                        },
                                         color = colors.textSecondary,
                                         fontSize = 12.sp
                                     )

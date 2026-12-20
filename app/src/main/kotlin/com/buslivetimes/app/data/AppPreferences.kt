@@ -11,6 +11,7 @@ object AppPreferences {
     private const val KEY_SHOW_TRAIN_STATIONS = "show_train_stations"
     private const val KEY_SAVED_STOPS = "saved_stops_json"
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
+    private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
 
     fun isDarkModeEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -154,6 +155,19 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SELECTED_ROUTES_BY_STOP, root.toString())
+            .apply()
+    }
+
+    fun getNationalRailToken(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NATIONAL_RAIL_TOKEN, "")
+            .orEmpty()
+    }
+
+    fun setNationalRailToken(context: Context, token: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NATIONAL_RAIL_TOKEN, token.trim())
             .apply()
     }
 }

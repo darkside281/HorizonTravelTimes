@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,11 +42,13 @@ import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.main.TransitUiState
 import com.buslivetimes.app.ui.theme.TransitTheme
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SavedStopsScreen(
     uiState: TransitUiState,
     onOpenStopOnMap: (RouteStop) -> Unit,
     onRemoveSavedStop: (RouteStop) -> Unit,
+    onRefreshAllSaved: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
@@ -56,154 +60,286 @@ fun SavedStopsScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Text(
-                text = "Saved Stops",
-                color = colors.textPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LivePulseDot(color = colors.livePositive, sizeDp = 7)
-                Spacer(modifier = Modifier.width(6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${savedStops.size} saved stop${if (savedStops.size == 1) "" else "s"} • Persisted across restarts",
-                    color = colors.textSecondary,
-                    fontSize = 12.sp
+                    text = "Saved Stops",
+                    color = colors.textPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LivePulseDot(color = colors.livePositive, sizeDp = 7)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (uiState.isRefreshingSaved) {
+                            "Refreshing all saved stops…"
+                        } else {
+                            "${savedStops.size} saved stop${if (savedStops.size == 1) "" else "s"} • Pull to refresh"
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            if (savedStops.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onRefreshAllSaved),
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.chipSelectedBg,
+                    border = BorderStroke(1.dp, colors.chipSelectedBorder.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = TransitIcons.Refresh,
+                            contentDescription = "Refresh all saved stops",
+                            tint = colors.chipSelectedText,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Refresh All",
+                            color = colors.chipSelectedText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
-        if (savedStops.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = TransitIcons.BookmarkOutline,
-                    contentDescription = "No saved stops",
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(40.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "No saved bus stops yet",
-                    color = colors.textPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Tap the bookmark icon on any stop in the Map tab to save it here.",
-                    color = colors.textSecondary,
-                    fontSize = 13.sp
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(savedStops, key = { it.id }) { stop ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenStopOnMap(stop) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.cardSurface,
-                        border = BorderStroke(1.dp, colors.cardBorder)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (colors.isDark) Color(0xFF103329) else Color(0xFFDC2626)),
-                                    contentAlignment = Alignment.Center
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshingSaved,
+            onRefresh = onRefreshAllSaved,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (savedStops.isEmpty()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Icon(
+                            imageVector = TransitIcons.BookmarkOutline,
+                            contentDescription = "No saved stops",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "No saved bus stops yet",
+                            color = colors.textPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Tap the bookmark icon on any stop in the Map tab to save it here.",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(savedStops, key = { it.id }) { stop ->
+                        val stopArrivals = uiState.arrivals
+                            .filter { it.stopId == stop.id }
+                            .sortedBy { it.etaSeconds }
+                            .take(3)
+                        val nextBus = stopArrivals.firstOrNull()
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenStopOnMap(stop) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.cardSurface,
+                            border = BorderStroke(1.dp, colors.cardBorder)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                when {
+                                                    stop.isTrainStation -> Color(0xFF6366F1)
+                                                    colors.isDark -> Color(0xFF103329)
+                                                    else -> Color(0xFFDC2626)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (stop.isTrainStation) "T" else (stop.stopLetter ?: "B"),
+                                            color = if (colors.isDark && !stop.isTrainStation) colors.livePositive else Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${stop.name} — ${stop.bay}",
+                                            color = colors.textPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = if (nextBus != null) {
+                                                "Next: ${nextBus.routeNumber} in ${nextBus.etaMinutes} min • ${nextBus.destination}"
+                                            } else {
+                                                stop.streetHint
+                                            },
+                                            color = if (nextBus != null) colors.livePositive else colors.textSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveSavedStop(stop) },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = TransitIcons.BookmarkFilled,
+                                            contentDescription = "Remove saved stop",
+                                            tint = colors.livePositive,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                if (stopArrivals.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.cardElevated)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        stopArrivals.forEach { bus ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(bus.routeColor)
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = bus.routeNumber,
+                                                        color = Color.White,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = bus.destination,
+                                                    color = colors.textPrimary,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = if (bus.etaSeconds <= 0) "DUE" else "${bus.etaMinutes} min",
+                                                    color = colors.livePositive,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.cardElevated)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (uiState.isRefreshingSaved) {
+                                                "Checking live TfL departures…"
+                                            } else {
+                                                "No live buses due right now • Updated ${uiState.lastUpdatedSecondsAgo}s ago"
+                                            },
+                                            color = colors.textSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = stop.stopLetter ?: "B",
-                                        color = if (colors.isDark) colors.livePositive else Color.White,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${stop.name} — ${stop.bay}",
-                                        color = colors.textPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = stop.streetHint,
+                                        text = LocationHelper.formatWalkDistance(stop.distanceMeters),
                                         color = colors.textSecondary,
                                         fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        fontWeight = FontWeight.Medium
                                     )
-                                }
-                                IconButton(
-                                    onClick = { onRemoveSavedStop(stop) },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = TransitIcons.BookmarkFilled,
-                                        contentDescription = "Remove saved stop",
-                                        tint = colors.livePositive,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = LocationHelper.formatWalkDistance(stop.distanceMeters),
-                                    color = colors.textSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    stop.servingRoutes.take(4).forEach { num ->
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(colors.chipSelectedBg)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = num,
-                                                color = colors.chipSelectedText,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        stop.servingRoutes.take(4).forEach { num ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(colors.chipSelectedBg)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = num,
+                                                    color = colors.chipSelectedText,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
-                item { Spacer(modifier = Modifier.height(16.dp)) }
             }
         }
     }
