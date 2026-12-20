@@ -49,7 +49,14 @@ object NationalRailClient {
         "cannon street" to "CST",
         "waterloo east" to "WAE",
         "london victoria" to "VIC",
-        "london waterloo" to "WAT"
+        "london waterloo" to "WAT",
+        "kidbrooke" to "KDB",
+        "greenhithe" to "GNH",
+        "gravesend" to "GRV",
+        "stone crossing" to "SCG",
+        "swanscombe" to "SWM",
+        "st pancras" to "STP",
+        "ebbsfleet" to "EBD"
     )
 
     fun resolveCrsCode(stationName: String): String? {

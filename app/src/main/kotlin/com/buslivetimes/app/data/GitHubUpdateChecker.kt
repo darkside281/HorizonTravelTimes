@@ -27,6 +27,13 @@ object GitHubUpdateChecker {
     private const val REPO_LATEST_API =
         "https://api.github.com/repos/darkside281/HorizonTravelTimes/releases/latest"
 
+    fun cleanupOldUpdateApk(context: Context) {
+        runCatching {
+            val file = File(File(context.cacheDir, "updates"), "HorizonTravelTimes-update.apk")
+            if (file.exists()) file.delete()
+        }
+    }
+
     fun getCurrentVersionName(context: Context): String {
         return runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)

@@ -14,6 +14,7 @@ import com.buslivetimes.app.data.LiveBusMarker
 import com.buslivetimes.app.data.MainTab
 import com.buslivetimes.app.data.NationalRailClient
 import com.buslivetimes.app.data.OverpassBusStopClient
+import com.buslivetimes.app.data.RealtimeTrainsClient
 import com.buslivetimes.app.data.RouteSequenceData
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.ServiceLineStatus
@@ -43,6 +44,8 @@ data class TransitUiState(
     val showSmsShortcut: Boolean = true,
     val nationalRailToken: String = "",
     val bodsApiKey: String = "",
+    val rttUsername: String = "",
+    val rttPassword: String = "",
     val selectedTab: MainTab = MainTab.MAP,
     val searchQuery: String = "",
     val selectedStopId: String = "central",
@@ -492,6 +495,16 @@ class TransitViewModel : ViewModel() {
         }
     }
 
+    fun setRttCredentials(username: String, password: String) {
+        val cleanUser = username.trim()
+        val cleanPass = password.trim()
+        _uiState.update { it.copy(rttUsername = cleanUser, rttPassword = cleanPass) }
+        val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
+        if (current != null && current.isTrainStation && cleanUser.isNotEmpty()) {
+            refreshArrivalsForStop(current)
+        }
+    }
+
     fun toggleShowTrainStations(): Boolean {
         val next = !_uiState.value.showTrainStations
         setShowTrainStations(next)
@@ -581,6 +594,8 @@ class TransitViewModel : ViewModel() {
         _uiState.update { it.copy(selectedTab = tab) }
         if (tab == MainTab.SAVED) {
             refreshAllSavedStops()
+        } else if (tab == MainTab.STATUS && _uiState.value.serviceStatuses.isEmpty()) {
+            refreshServiceStatuses()
         }
     }
 
@@ -833,13 +848,17 @@ class TransitViewModel : ViewModel() {
 
             val nrToken = _uiState.value.nationalRailToken
             val bodsKey = _uiState.value.bodsApiKey
-            val result = if (stop.isTrainStation && nrToken.isNotBlank()) {
-                val nrRes = NationalRailClient.fetchDepartures(stop, nrToken)
-                if (nrRes.isSuccess && nrRes.getOrNull().orEmpty().isNotEmpty()) {
-                    nrRes
-                } else {
-                    TflTransitClient.fetchLiveArrivals(stop)
-                }
+            val rttUser = _uiState.value.rttUsername
+            val rttPass = _uiState.value.rttPassword
+            val result = if (stop.isTrainStation) {
+                val tflTrain = TflTransitClient.fetchLiveArrivals(stop).getOrDefault(emptyList())
+                val rttTrain = if (rttUser.isNotBlank()) {
+                    RealtimeTrainsClient.fetchDepartures(stop, rttUser).getOrDefault(emptyList())
+                } else emptyList()
+                val nrTrain = if (rttTrain.isEmpty() && nrToken.isNotBlank()) {
+                    NationalRailClient.fetchDepartures(stop, nrToken).getOrDefault(emptyList())
+                } else emptyList()
+                Result.success((tflTrain + rttTrain + nrTrain).sortedBy { it.etaSeconds })
             } else {
                 val tflRes = TflTransitClient.fetchLiveArrivals(stop)
                 if (tflRes.isSuccess && tflRes.getOrNull().orEmpty().isNotEmpty()) {

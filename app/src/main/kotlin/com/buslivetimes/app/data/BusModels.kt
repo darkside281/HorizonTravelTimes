@@ -22,8 +22,8 @@ enum class BoardFilter(val label: String) {
 
 enum class MainTab(val label: String) {
     MAP("Map"),
-    LIVE_BOARD("Times"),
     PLAN("Plan"),
+    STATUS("Status"),
     SAVED("Saved"),
     OPTIONS("Options")
 }
@@ -175,7 +175,8 @@ data class BusArrival(
     val activeStopIndex: Int,
     val vehicleId: String = "",
     val direction: String = "",
-    val isTrain: Boolean = false
+    val isTrain: Boolean = false,
+    val coachCount: Int = 0
 ) {
     val isDue: Boolean
         get() = etaSeconds <= 60

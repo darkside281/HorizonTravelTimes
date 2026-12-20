@@ -7,8 +7,10 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,8 +59,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.buslivetimes.app.data.BusArrivalAlertManager
+import com.buslivetimes.app.data.GeoCoord
+import com.buslivetimes.app.data.MapPoint
 import com.buslivetimes.app.data.OrderedRouteStop
+import com.buslivetimes.app.data.RouteStop
+import com.buslivetimes.app.data.UserGpsLocation
 import com.buslivetimes.app.ui.components.LivePulseDot
+import com.buslivetimes.app.ui.components.OsmTransitMapView
 import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.theme.TransitTheme
 import java.util.Locale
@@ -102,6 +110,7 @@ private fun LiveJourneyScreen(
     val context = LocalContext.current
 
     var currentLocation by remember { mutableStateOf<Location?>(null) }
+    var showMiniMap by remember { mutableStateOf(true) }
 
     // Stream foreground GPS while this live journey screen is open (cleans up automatically)
     DisposableEffect(Unit) {
@@ -291,6 +300,84 @@ private fun LiveJourneyScreen(
         }
 
         HorizontalDivider(color = colors.cardBorder, thickness = 0.8.dp)
+
+        // Collapsible Live Journey mini-map showing your GPS dot & route to destination
+        val mapStops = remember(stops, destinationStop) {
+            stops.filter { it.latitude != 0.0 || it.longitude != 0.0 }.map { s ->
+                RouteStop(
+                    id = s.naptanId,
+                    name = s.name,
+                    bay = if (s.naptanId == destinationStop.naptanId) "Your stop" else "Stop",
+                    position = MapPoint(0.5f, 0.5f),
+                    latitude = s.latitude,
+                    longitude = s.longitude,
+                    stopLetter = if (s.naptanId == destinationStop.naptanId) "★" else null
+                )
+            }
+        }
+        val mapPolyline = remember(stops) {
+            stops.filter { it.latitude != 0.0 || it.longitude != 0.0 }
+                .map { GeoCoord(it.latitude, it.longitude) }
+        }
+        if (mapStops.isNotEmpty()) {
+            AnimatedVisibility(visible = showMiniMap) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(175.dp)
+                        .clipToBounds()
+                ) {
+                    OsmTransitMapView(
+                        stops = listOf(mapStops.last()),
+                        selectedStopId = destinationStop.naptanId,
+                        userLocation = currentLocation?.let {
+                            UserGpsLocation(it.latitude, it.longitude, it.accuracy, it.provider ?: "gps")
+                        },
+                        isDarkMode = colors.isDark,
+                        recenterTrigger = 0,
+                        showLiveBuses = true,
+                        routePolyline = mapPolyline,
+                        onSelectStop = {}
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { showMiniMap = false },
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.cardSurface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, colors.cardBorder)
+                    ) {
+                        Text(
+                            text = "Hide map",
+                            color = colors.textPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            if (!showMiniMap) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.cardSurface)
+                        .clickable { showMiniMap = true }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Show live mini-map ▾",
+                        color = colors.livePositive,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.cardBorder, thickness = 0.8.dp)
+        }
 
         // Vertical live stop-by-stop timeline
         LazyColumn(

@@ -380,32 +380,6 @@ fun MapExplorerScreen(
                         )
                     }
 
-                    Surface(
-                        modifier = Modifier.clickable(onClick = onOpenBoardView),
-                        shape = RoundedCornerShape(999.dp),
-                        color = colors.chipSelectedBg,
-                        border = BorderStroke(1.dp, colors.chipSelectedBorder.copy(alpha = 0.5f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = TransitIcons.ClockBoard,
-                                contentDescription = "Open Live Board",
-                                tint = colors.chipSelectedText,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Board",
-                                color = colors.chipSelectedText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
                     IconButton(
                         onClick = onManualRefresh,
                         modifier = Modifier.size(32.dp)
@@ -707,12 +681,65 @@ fun MapExplorerScreen(
                                 )
                             }
                         }
+                    } else if (selectedStop.isTrainStation) {
+                        // Group train departures by platform header (e.g. "Platform 3", "Eastbound - Platform 2")
+                        val byPlatform = stopArrivals
+                            .groupBy { it.bay.ifBlank { "Station Departures" } }
+                            .toSortedMap()
+
+                        byPlatform.forEach { (platformHeader, platformTrains) ->
+                            item(key = "plat_$platformHeader") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colors.cardElevated,
+                                    border = BorderStroke(0.6.dp, colors.cardBorder)
+                                ) {
+                                    Text(
+                                        text = platformHeader,
+                                        color = colors.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            val grouped = platformTrains
+                                .groupBy { "${it.routeNumber.uppercase()}|${it.destination.lowercase()}" }
+                                .values
+                                .map { list -> list.sortedBy { it.etaSeconds } }
+                                .sortedBy { it.first().etaSeconds }
+
+                            items(grouped, key = { "${platformHeader}_${it.first().id}" }) { group ->
+                                val primary = group.first()
+                                val following = group.drop(1).map { it.etaMinutes }
+                                MapArrivalCard(
+                                    arrival = primary,
+                                    isTracked = group.any { it.id == uiState.trackedArrivalId },
+                                    followingEtaMinutes = following,
+                                    onClick = { onOpenDetail(primary.id) }
+                                )
+                            }
+                        }
                     } else {
-                        items(stopArrivals, key = { it.id }) { arrival ->
+                        // Group arrivals by route + destination so each route reads:
+                        // [229] Thamesmead  •  Due  /  then 11, 16, 26 min
+                        val groupedArrivals = stopArrivals
+                            .groupBy { "${it.routeNumber.uppercase()}|${it.destination.lowercase()}" }
+                            .values
+                            .map { list -> list.sortedBy { it.etaSeconds } }
+                            .sortedBy { it.first().etaSeconds }
+
+                        items(groupedArrivals, key = { it.first().id }) { group ->
+                            val primary = group.first()
+                            val following = group.drop(1).map { it.etaMinutes }
                             MapArrivalCard(
-                                arrival = arrival,
-                                isTracked = arrival.id == uiState.trackedArrivalId,
-                                onClick = { onOpenDetail(arrival.id) }
+                                arrival = primary,
+                                isTracked = group.any { it.id == uiState.trackedArrivalId },
+                                followingEtaMinutes = following,
+                                onClick = { onOpenDetail(primary.id) }
                             )
                         }
                     }

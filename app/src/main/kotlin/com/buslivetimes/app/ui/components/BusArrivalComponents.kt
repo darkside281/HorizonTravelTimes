@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,31 +77,48 @@ fun RouteBadge(
     modifier: Modifier = Modifier,
     pillShape: Boolean = false
 ) {
-    val colors = TransitTheme.colors
-    val backgroundColor = if (colors.isDark) {
-        if (status == BusStatus.SLIGHT_DELAY) Color(0xFF332912) else darkBadgeBg
-    } else {
-        routeColor
+    val labelLower = routeNumber.lowercase()
+    val backgroundColor = when {
+        status == BusStatus.SLIGHT_DELAY -> Color(0xFFD97706)
+        labelLower.contains("elizabeth") -> Color(0xFF6950A1)
+        labelLower.contains("southeastern") -> Color(0xFF003688)
+        labelLower.contains("thameslink") -> Color(0xFFEC4899)
+        labelLower.contains("southern") -> Color(0xFF00782A)
+        labelLower.contains("bakerloo") -> Color(0xFFB36305)
+        labelLower.contains("central") -> Color(0xFFE32017)
+        labelLower.contains("circle") -> Color(0xFFFFD300)
+        labelLower.contains("district") -> Color(0xFF00782A)
+        labelLower.contains("hammersmith") -> Color(0xFFF3A9BB)
+        labelLower.contains("jubilee") -> Color(0xFFA0A5A9)
+        labelLower.contains("metropolitan") -> Color(0xFF9B0056)
+        labelLower.contains("northern") -> Color(0xFF1F2937)
+        labelLower.contains("piccadilly") -> Color(0xFF003688)
+        labelLower.contains("victoria") -> Color(0xFF0098D4)
+        labelLower.contains("waterloo") -> Color(0xFF95CDBA)
+        labelLower.contains("overground") -> Color(0xFFEF7B10)
+        labelLower.contains("dlr") -> Color(0xFF00A4A7)
+        labelLower.contains("tram") -> Color(0xFF84B817)
+        else -> Color(0xFFDC241F) // Official London Bus Red
     }
-    val textColor = if (colors.isDark) {
-        if (status == BusStatus.SLIGHT_DELAY) colors.delayWarning else colors.livePositive
-    } else {
-        Color.White
+    val textColor = when {
+        labelLower.contains("circle") || labelLower.contains("hammersmith") || labelLower.contains("waterloo") ->
+            Color(0xFF111827)
+        else -> Color.White
     }
-    val shape = if (pillShape) RoundedCornerShape(999.dp) else RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(8.dp)
 
     Box(
         modifier = modifier
             .height(34.dp)
             .clip(shape)
             .background(backgroundColor)
-            .padding(horizontal = if (pillShape) 14.dp else 10.dp),
+            .padding(horizontal = if (routeNumber.length <= 4) 11.dp else 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = routeNumber,
             color = textColor,
-            fontSize = 15.sp,
+            fontSize = if (routeNumber.length <= 4) 15.sp else 13.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.2.sp
         )
@@ -140,6 +159,7 @@ fun StatusPill(
 fun MapArrivalCard(
     arrival: BusArrival,
     isTracked: Boolean,
+    followingEtaMinutes: List<Int> = emptyList(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -202,7 +222,7 @@ fun MapArrivalCard(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = when {
-                                        arrival.isTrain && arrival.bay.isNotBlank() -> arrival.bay
+                                        arrival.isTrain && arrival.bay.startsWith("Platform") -> arrival.bay
                                         arrival.isTrain -> arrival.routeName
                                         arrival.vehicleId.isNotBlank() -> arrival.vehicleId
                                         else -> arrival.routeName
@@ -236,21 +256,32 @@ fun MapArrivalCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (followingEtaMinutes.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = formatClockArrival(arrival.etaSeconds),
+                            text = "then ${followingEtaMinutes.take(3).joinToString(", ")} min",
                             color = colors.textSecondary,
-                            fontSize = 11.sp
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
-                        if (arrival.isWheelchairAccessible) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = TransitIcons.Wheelchair,
-                                contentDescription = "Wheelchair accessible",
-                                tint = if (colors.isDark) colors.textSecondary else arrival.routeColor,
-                                modifier = Modifier.size(13.dp)
+                    } else {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = formatClockArrival(arrival.etaSeconds),
+                                color = colors.textSecondary,
+                                fontSize = 11.sp
                             )
+                            if (arrival.isWheelchairAccessible) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = TransitIcons.Wheelchair,
+                                    contentDescription = "Wheelchair accessible",
+                                    tint = if (colors.isDark) colors.textSecondary else arrival.routeColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         }
                     }
                 }

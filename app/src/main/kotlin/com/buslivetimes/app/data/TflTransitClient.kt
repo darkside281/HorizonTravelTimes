@@ -494,7 +494,29 @@ object TflTransitClient {
                 )
             }
 
-            results.sortedBy { it.distanceMeters }.take(12)
+            // Merge co-located train station pins (e.g. HUBABW + 910GABWDXR at Abbey Wood)
+            // Preferring real NaPTAN IDs (non-HUB) because HUB IDs often return empty Arrivals.
+            val merged = mutableListOf<RouteStop>()
+            for (candidate in results.sortedWith(compareBy<RouteStop> { it.id.startsWith("HUB", ignoreCase = true) }.thenBy { it.distanceMeters })) {
+                val existingIdx = merged.indexOfFirst { existing ->
+                    val dOut = FloatArray(1)
+                    Location.distanceBetween(existing.latitude, existing.longitude, candidate.latitude, candidate.longitude, dOut)
+                    val sameName = existing.name.substringBefore("(").trim()
+                        .equals(candidate.name.substringBefore("(").trim(), ignoreCase = true)
+                    dOut[0] <= 120f || sameName
+                }
+                if (existingIdx < 0) {
+                    merged.add(candidate)
+                } else {
+                    val existing = merged[existingIdx]
+                    merged[existingIdx] = existing.copy(
+                        servingRoutes = (existing.servingRoutes + candidate.servingRoutes).distinct().take(6),
+                        facilities = (existing.facilities + candidate.facilities).distinct(),
+                        distanceMeters = minOf(existing.distanceMeters, candidate.distanceMeters)
+                    )
+                }
+            }
+            merged.sortedBy { it.distanceMeters }.take(12)
         }.onFailure { err ->
             Log.e(TAG, "fetchNearbyTrainStations failed", err)
         }

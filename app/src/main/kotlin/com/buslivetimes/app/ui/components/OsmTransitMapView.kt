@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
@@ -149,7 +150,7 @@ fun OsmTransitMapView(
 
     AndroidView(
         factory = { mapView },
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().clipToBounds(),
         update = { view ->
             val gpsKey = userLocation?.let { "%.4f,%.4f".format(it.latitude, it.longitude) }.orEmpty()
             val busKey = if (showLiveBuses) {

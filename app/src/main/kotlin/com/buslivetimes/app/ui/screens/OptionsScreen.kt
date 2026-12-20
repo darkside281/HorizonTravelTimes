@@ -75,6 +75,7 @@ fun OptionsScreen(
     onToggleShowSmsShortcut: () -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
+    onSaveRttCredentials: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
@@ -410,7 +411,9 @@ fun OptionsScreen(
         // 4. DATA & API KEYS — Collapsible so page stays tidy
         var tokenInput by remember(uiState.nationalRailToken) { mutableStateOf(uiState.nationalRailToken) }
         var bodsInput by remember(uiState.bodsApiKey) { mutableStateOf(uiState.bodsApiKey) }
-        val configuredCount = listOf(tokenInput, bodsInput).count { it.isNotBlank() }
+        var rttUserInput by remember(uiState.rttUsername) { mutableStateOf(uiState.rttUsername) }
+        val rttReady = rttUserInput.isNotBlank()
+        val configuredCount = listOf(tokenInput.isNotBlank(), bodsInput.isNotBlank(), rttReady).count { it }
 
         SectionLabel(text = "DATA & API KEYS")
         Spacer(modifier = Modifier.height(8.dp))
@@ -437,7 +440,7 @@ fun OptionsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "National Rail & UK BODS keys • $configuredCount of 2 saved",
+                            text = "Realtime Trains, National Rail & UK BODS • $configuredCount of 3 saved",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
@@ -532,6 +535,47 @@ fun OptionsScreen(
                                 onSaveBodsApiKey(it)
                             },
                             placeholder = { Text("Paste BODS API key…", fontSize = 13.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        CardHairline()
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Realtime Trains API (api.rtt.io)",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (rttReady) "Saved ✓" else "Optional",
+                                color = if (rttReady) colors.livePositive else colors.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Personal API token from api-portal.rtt.io (data.rtt.io) for live Southeastern, Thameslink & UK trains. Never share or commit your token.",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = rttUserInput,
+                            onValueChange = {
+                                rttUserInput = it
+                                onSaveRttCredentials(it, "")
+                            },
+                            placeholder = { Text("Paste RTT JWT token…", fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
@@ -711,6 +755,8 @@ fun OptionsScreen(
                 InfoRow(label = "Package", value = "com.buslivetimes.app")
                 AboutDivider()
                 InfoRow(label = "Live Bus Feed", value = "TfL Unified API")
+                AboutDivider()
+                InfoRow(label = "Train Feed", value = "Realtime Trains (realtimetrains.co.uk)")
                 AboutDivider()
                 InfoRow(label = "Vehicle GPS", value = "bustimes.org / BODS")
                 AboutDivider()

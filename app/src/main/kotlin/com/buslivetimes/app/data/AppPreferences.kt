@@ -16,6 +16,8 @@ object AppPreferences {
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
     private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
     private const val KEY_BODS_API_KEY = "bods_api_key"
+    private const val KEY_RTT_USERNAME = "rtt_api_username"
+    private const val KEY_RTT_PASSWORD = "rtt_api_password"
     private const val KEY_SAVED_TRIPS = "saved_trips_json"
     private const val KEY_RECENT_TRIPS = "recent_trips_json"
     private const val KEY_WIDGET_STOP_ID = "widget_stop_id"
@@ -215,6 +217,32 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_BODS_API_KEY, key.trim())
+            .apply()
+    }
+
+    fun getRttUsername(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_RTT_USERNAME, "")
+            .orEmpty()
+    }
+
+    fun setRttUsername(context: Context, username: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_RTT_USERNAME, username.trim())
+            .apply()
+    }
+
+    fun getRttPassword(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_RTT_PASSWORD, "")
+            .orEmpty()
+    }
+
+    fun setRttPassword(context: Context, password: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_RTT_PASSWORD, password.trim())
             .apply()
     }
 

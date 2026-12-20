@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.buslivetimes.app.data.AppPreferences
+import com.buslivetimes.app.data.GitHubUpdateChecker
 import com.buslivetimes.app.data.LocationHelper
 import com.buslivetimes.app.data.MainTab
 import com.buslivetimes.app.ui.TransitApp
@@ -31,6 +32,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Clean up any leftover downloaded update APK from cache
+        GitHubUpdateChecker.cleanupOldUpdateApk(this)
+
         // Restore persisted preferences across restarts and APK updates
         viewModel.setThemeMode(AppPreferences.getThemeMode(this))
         viewModel.setShowLiveBusesOnMap(AppPreferences.isShowLiveBusesEnabled(this))
@@ -40,6 +44,10 @@ class MainActivity : ComponentActivity() {
         viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(this))
         viewModel.setNationalRailToken(AppPreferences.getNationalRailToken(this))
         viewModel.setBodsApiKey(AppPreferences.getBodsApiKey(this))
+        viewModel.setRttCredentials(
+            AppPreferences.getRttUsername(this),
+            AppPreferences.getRttPassword(this)
+        )
 
         enableEdgeToEdge()
         setContent {
@@ -190,6 +198,11 @@ class MainActivity : ComponentActivity() {
                     onSaveBodsApiKey = { key ->
                         viewModel.setBodsApiKey(key)
                         AppPreferences.setBodsApiKey(context, key)
+                    },
+                    onSaveRttCredentials = { user, pass ->
+                        viewModel.setRttCredentials(user, pass)
+                        AppPreferences.setRttUsername(context, user)
+                        AppPreferences.setRttPassword(context, pass)
                     },
                     onSelectSearchSuggestion = viewModel::selectSearchSuggestion,
                     onRefreshBoardAndStatuses = viewModel::refreshBoardAndStatuses,

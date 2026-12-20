@@ -27,20 +27,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.buslivetimes.app.data.AppPreferences
 import com.buslivetimes.app.data.LocationHelper
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.ui.components.LivePulseDot
 import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.main.TransitUiState
 import com.buslivetimes.app.ui.theme.TransitTheme
+import com.buslivetimes.app.widget.HorizonStopWidgetProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,7 +59,9 @@ fun SavedStopsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
+    val context = LocalContext.current
     val savedStops = uiState.savedStops
+    var pinnedWidgetId by remember { mutableStateOf(AppPreferences.getWidgetStopId(context)) }
 
     Column(
         modifier = modifier
@@ -224,6 +233,31 @@ fun SavedStopsScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    val isPinnedWidget = (pinnedWidgetId ?: savedStops.firstOrNull()?.id) == stop.id
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                pinnedWidgetId = stop.id
+                                                AppPreferences.setWidgetStopId(context, stop.id)
+                                                HorizonStopWidgetProvider.triggerRefresh(context)
+                                            },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isPinnedWidget) colors.chipSelectedBg else colors.cardElevated,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isPinnedWidget) colors.chipSelectedBorder else colors.cardBorder
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (isPinnedWidget) "Widget ✓" else "Widget",
+                                            color = if (isPinnedWidget) colors.chipSelectedText else colors.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     IconButton(
                                         onClick = { onRemoveSavedStop(stop) },
                                         modifier = Modifier.size(34.dp)

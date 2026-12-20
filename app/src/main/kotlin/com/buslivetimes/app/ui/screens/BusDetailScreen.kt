@@ -101,6 +101,7 @@ fun BusDetailScreen(
             ),
             preferredDirection = arrival.direction.takeIf { it.isNotBlank() },
             destinationHint = arrival.destination.takeIf { it.isNotBlank() },
+            rttServiceIdentity = arrival.vehicleId.takeIf { arrival.id.startsWith("rtt_") },
             onDismiss = { showCallingStopsPopup = false }
         )
     }
@@ -546,6 +547,62 @@ fun BusDetailScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        // Coach Formation Strip (real carriage count from Realtime Trains)
+        if (arrival.isTrain && arrival.coachCount > 0) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.cardSurface,
+                border = BorderStroke(1.dp, colors.cardBorder)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "TRAIN FORMATION",
+                            color = colors.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Text(
+                            text = "${arrival.coachCount} coaches",
+                            color = accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        for (c in 1..arrival.coachCount.coerceAtMost(12)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(22.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF003688)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$c",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
         // View calling stops / timetable popup (works for both trains and buses)
         Surface(
             modifier = Modifier
@@ -578,9 +635,10 @@ fun BusDetailScreen(
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Primary Track CTA (glowing mint in dark mode, electric blue in light mode)
+        Spacer(modifier = Modifier.weight(1f, fill = true))
         Button(
             onClick = onToggleTrack,
             modifier = Modifier

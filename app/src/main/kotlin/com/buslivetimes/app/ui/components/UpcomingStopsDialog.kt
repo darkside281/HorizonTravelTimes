@@ -51,8 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.buslivetimes.app.data.AppPreferences
 import com.buslivetimes.app.data.BusArrivalAlertManager
 import com.buslivetimes.app.data.OrderedRouteStop
+import com.buslivetimes.app.data.RealtimeTrainsClient
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.TflTransitClient
 import com.buslivetimes.app.ui.screens.LiveJourneyDialog
@@ -65,6 +67,7 @@ fun UpcomingStopsDialog(
     stop: RouteStop,
     preferredDirection: String? = null,
     destinationHint: String? = null,
+    rttServiceIdentity: String? = null,
     onDismiss: () -> Unit
 ) {
     val colors = TransitTheme.colors
@@ -109,16 +112,30 @@ fun UpcomingStopsDialog(
         }
     }
 
-    LaunchedEffect(stop.id, selectedRoute, selectedMode) {
+    LaunchedEffect(stop.id, selectedRoute, selectedMode, rttServiceIdentity) {
         isLoading = true
         if (selectedMode == 0) {
-            upcomingStops = TflTransitClient.fetchUpcomingStopsAfter(
-                lineId = selectedRoute,
-                stopId = stop.id,
-                preferredDirection = preferredDirection,
-                stopNameHint = stop.name,
-                destinationHint = destinationHint
-            )
+            val rttStops = if (!rttServiceIdentity.isNullOrBlank()) {
+                val rttToken = AppPreferences.getRttUsername(context)
+                if (rttToken.isNotBlank()) {
+                    RealtimeTrainsClient.fetchServiceStops(
+                        serviceIdentity = rttServiceIdentity,
+                        refreshToken = rttToken,
+                        fromStationName = stop.name
+                    )
+                } else emptyList()
+            } else emptyList()
+            upcomingStops = if (rttStops.isNotEmpty()) {
+                rttStops
+            } else {
+                TflTransitClient.fetchUpcomingStopsAfter(
+                    lineId = selectedRoute,
+                    stopId = stop.id,
+                    preferredDirection = preferredDirection,
+                    stopNameHint = stop.name,
+                    destinationHint = destinationHint
+                )
+            }
         } else {
             val (name, times) = TflTransitClient.fetchStopTimetable(selectedRoute, stop.id)
             scheduleName = name

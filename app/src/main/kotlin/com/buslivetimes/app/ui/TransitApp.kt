@@ -39,7 +39,7 @@ import com.buslivetimes.app.ui.components.TransitIcons
 import com.buslivetimes.app.ui.main.TransitUiState
 import com.buslivetimes.app.ui.screens.BusDetailScreen
 import com.buslivetimes.app.ui.screens.JourneyPlannerScreen
-import com.buslivetimes.app.ui.screens.LiveBoardScreen
+import com.buslivetimes.app.ui.screens.LiveStatusScreen
 import com.buslivetimes.app.ui.screens.MapExplorerScreen
 import com.buslivetimes.app.ui.screens.OptionsScreen
 import com.buslivetimes.app.ui.screens.SavedStopsScreen
@@ -69,6 +69,7 @@ fun TransitApp(
     onToggleRouteFilter: (String) -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
+    onSaveRttCredentials: (String, String) -> Unit = { _, _ -> },
     onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
     onRefreshBoardAndStatuses: () -> Unit = {},
     onRefreshAllSaved: () -> Unit = {},
@@ -146,7 +147,7 @@ fun TransitApp(
                             onToggleDarkMode = onToggleDarkMode,
                             onSelectStop = onSelectStop,
                             onOpenDetail = onOpenDetail,
-                            onOpenBoardView = { onSelectTab(MainTab.LIVE_BOARD) },
+                            onOpenBoardView = { onSelectTab(MainTab.SAVED) },
                             onToggleSaveStop = {
                                 onToggleSaveStop(uiState.selectedStop)
                             },
@@ -158,19 +159,13 @@ fun TransitApp(
                             onSearchThisArea = onSearchThisArea
                         )
 
-                        MainTab.LIVE_BOARD -> LiveBoardScreen(
-                            uiState = uiState,
-                            savedOnlyMode = false,
-                            onSearchChange = onSearchChange,
-                            onToggleDarkMode = onToggleDarkMode,
-                            onSelectFilter = onSelectFilter,
-                            onToggleSave = onToggleSave,
-                            onOpenDetail = onOpenDetail,
-                            onManualRefresh = onRefreshBoardAndStatuses
-                        )
-
                         MainTab.PLAN -> JourneyPlannerScreen(
                             uiState = uiState
+                        )
+
+                        MainTab.STATUS -> LiveStatusScreen(
+                            uiState = uiState,
+                            onRefresh = onRefreshBoardAndStatuses
                         )
 
                         MainTab.SAVED -> SavedStopsScreen(
@@ -188,7 +183,8 @@ fun TransitApp(
                             onToggleShowTrainStations = onToggleShowTrainStations,
                             onToggleShowSmsShortcut = onToggleShowSmsShortcut,
                             onSaveNationalRailToken = onSaveNationalRailToken,
-                            onSaveBodsApiKey = onSaveBodsApiKey
+                            onSaveBodsApiKey = onSaveBodsApiKey,
+                            onSaveRttCredentials = onSaveRttCredentials
                         )
                     }
                 }
@@ -221,8 +217,8 @@ private fun TransitBottomBar(
                 val selected = tab == selectedTab
                 val icon = when (tab) {
                     MainTab.MAP -> TransitIcons.Map
-                    MainTab.LIVE_BOARD -> TransitIcons.ClockBoard
                     MainTab.PLAN -> TransitIcons.RoutePlan
+                    MainTab.STATUS -> TransitIcons.Refresh
                     MainTab.SAVED -> if (selected) TransitIcons.BookmarkFilled else TransitIcons.BookmarkOutline
                     MainTab.OPTIONS -> TransitIcons.Menu
                 }
@@ -295,7 +291,7 @@ fun MapExplorerDarkPreview() {
 fun LiveBoardDarkPreview() {
     BusLiveTimesTheme(darkTheme = true) {
         TransitApp(
-            uiState = TransitUiState(isDarkMode = true, selectedTab = MainTab.LIVE_BOARD),
+            uiState = TransitUiState(isDarkMode = true, selectedTab = MainTab.STATUS),
             onSelectTab = {}, onSearchChange = {}, onToggleDarkMode = {},
             onSelectStop = {}, onSelectFilter = {}, onToggleSave = {},
             onToggleTrack = {}, onOpenDetail = {}, onCloseDetail = {}
