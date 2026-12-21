@@ -174,6 +174,13 @@ object TflTransitClient {
                 ?.removeSuffix("Underground Station")
                 ?.trim()
                 .orEmpty()
+            fun namesMatch(stopNameClean: String, destClean: String): Boolean {
+                if (destClean.isBlank() || stopNameClean.isBlank()) return false
+                return stopNameClean.equals(destClean, ignoreCase = true) ||
+                    stopNameClean.contains(destClean, ignoreCase = true) ||
+                    destClean.contains(stopNameClean, ignoreCase = true)
+            }
+
             val directions = when (preferredDirection?.lowercase()) {
                 "outbound" -> listOf("outbound", "inbound")
                 else -> listOf("inbound", "outbound")
@@ -232,8 +239,8 @@ object TflTransitClient {
                     val idx = if (idxExact >= 0) idxExact else idxByName
                     if (idx >= 0) {
                         val slice = branch.subList(idx, branch.size).map { it.first }
-                        val hasDest = cleanDest.isNotBlank() &&
-                            slice.any { cleanStopName(it.name).equals(cleanDest, ignoreCase = true) }
+                        val hasDest = namesMatch(cleanStopName(slice.lastOrNull()?.name.orEmpty()), cleanDest) ||
+                            slice.any { namesMatch(cleanStopName(it.name), cleanDest) }
                         if (bestSlice == null ||
                             (hasDest && !bestHasDestination) ||
                             (hasDest == bestHasDestination && slice.size > bestSlice.size)
@@ -250,7 +257,7 @@ object TflTransitClient {
                     repeat(3) {
                         val currentLast = bestSlice.last()
                         val lastCleanName = cleanStopName(currentLast.name)
-                        if (cleanDest.isNotBlank() && lastCleanName.equals(cleanDest, ignoreCase = true)) {
+                        if (cleanDest.isNotBlank() && namesMatch(lastCleanName, cleanDest)) {
                             return@withContext bestSlice
                         }
 
@@ -266,15 +273,14 @@ object TflTransitClient {
                                 val cont = branch.subList(jIdx + 1, branch.size)
                                     .filter { cleanStopName(it.first.name).lowercase() !in seenNames }
                                 if (cont.isEmpty()) continue
-                                val hasDest = cleanDest.isNotBlank() &&
-                                    cont.any { it.third.equals(cleanDest, ignoreCase = true) }
+                                val hasDest = cont.any { namesMatch(cleanStopName(it.first.name), cleanDest) }
                                 if (bestNext == null ||
                                     (hasDest && !bestHasDest) ||
                                     (hasDest == bestHasDest && cont.size > bestNext.size)
                                 ) {
                                     bestHasDest = hasDest
                                     val trimmedCont = if (hasDest) {
-                                        val destIdx = cont.indexOfFirst { it.third.equals(cleanDest, ignoreCase = true) }
+                                        val destIdx = cont.indexOfFirst { namesMatch(cleanStopName(it.first.name), cleanDest) }
                                         cont.subList(0, destIdx + 1).map { it.first }
                                     } else {
                                         cont.map { it.first }
@@ -291,7 +297,7 @@ object TflTransitClient {
                         }
                     }
                     val reachesDest = cleanDest.isBlank() ||
-                        bestSlice.any { cleanStopName(it.name).equals(cleanDest, ignoreCase = true) }
+                        bestSlice.any { namesMatch(cleanStopName(it.name), cleanDest) }
                     if (reachesDest) {
                         return@withContext bestSlice
                     } else if (fallbackResult == null) {
@@ -300,7 +306,10 @@ object TflTransitClient {
                 }
             }
 
-            if (cleanDest.isBlank()) fallbackResult ?: emptyList() else emptyList()
+            val isNationalRailLine = cleanLine in setOf(
+                "southeastern", "southern", "thameslink", "gatwick express", "great northern", "south western railway"
+            )
+            if (isNationalRailLine && cleanDest.isNotBlank()) emptyList() else (fallbackResult ?: emptyList())
         }
 
     /**
