@@ -26,6 +26,8 @@ import com.buslivetimes.app.data.UserGpsLocation
 import com.buslivetimes.app.data.VehicleLiveFix
 import com.buslivetimes.app.ui.theme.AppThemeMode
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +82,7 @@ data class TransitUiState(
     val stopsErrorMessage: String? = null,
     val hasRealStopsLoaded: Boolean = false,
     val mapRecenterTrigger: Int = 0,
+    val mapCameraTarget: GeoCoord? = null,
     val serviceStatuses: List<ServiceLineStatus> = emptyList(),
     val searchSuggestions: List<StopSearchSuggestion> = emptyList(),
     val selectedStopNotices: List<StopNotice> = emptyList(),
@@ -701,6 +704,7 @@ class TransitViewModel : ViewModel() {
                 stops = mergedStops,
                 selectedStopId = stop.id,
                 selectedTab = MainTab.MAP,
+                mapCameraTarget = GeoCoord(stop.latitude, stop.longitude),
                 mapRecenterTrigger = state.mapRecenterTrigger + 1
             )
         }
@@ -750,9 +754,9 @@ class TransitViewModel : ViewModel() {
             )
         }
         val stop = _uiState.value.stops.firstOrNull { it.id == stopId } ?: return
-        if (_uiState.value.hasRealStopsLoaded && !stop.id.startsWith("osm_")) {
+        if (_uiState.value.hasRealStopsLoaded) {
             refreshArrivalsForStop(stop)
-            refreshStopNotices(stop.id)
+            if (!stop.id.startsWith("osm_")) refreshStopNotices(stop.id)
         }
     }
 
@@ -885,6 +889,11 @@ class TransitViewModel : ViewModel() {
                 userGpsLocation = if (isFromSearch) state.userGpsLocation else location,
                 hasLocationPermission = true,
                 stops = updatedStops,
+                mapCameraTarget = when {
+                    isFromSearch -> GeoCoord(location.latitude, location.longitude)
+                    shouldRecenter -> null
+                    else -> state.mapCameraTarget
+                },
                 mapRecenterTrigger = if (shouldRecenter) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
             )
         }
@@ -896,7 +905,13 @@ class TransitViewModel : ViewModel() {
 
     fun requestRecenterMap() {
         isExploringMapArea = false
-        _uiState.update { it.copy(mapRecenterTrigger = it.mapRecenterTrigger + 1, showSearchThisArea = false) }
+        _uiState.update {
+            it.copy(
+                mapCameraTarget = null,
+                mapRecenterTrigger = it.mapRecenterTrigger + 1,
+                showSearchThisArea = false
+            )
+        }
         _uiState.value.userGpsLocation?.let { fetchNearbyStops(it, recenterMap = true) }
     }
 
@@ -907,19 +922,27 @@ class TransitViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingNearbyStops = true, stopsErrorMessage = null) }
 
-            // 1. Primary: Real-time Transport for London (TfL) Unified API (buses + optional train stations)
-            val tflResult = TflTransitClient.fetchNearbyBusStops(location.latitude, location.longitude)
-            val tflBusStops = tflResult.getOrNull().orEmpty()
-            val trainStations = if (_uiState.value.showTrainStations) {
-                TflTransitClient.fetchNearbyTrainStations(location.latitude, location.longitude)
-                    .getOrNull()
-                    .orEmpty()
-            } else {
-                emptyList()
+            // 1. Primary: Real-time Transport for London (TfL) Unified API (buses + optional train stations in parallel)
+            val (tflBusStops, trainStations) = coroutineScope {
+                val busDeferred = async {
+                    TflTransitClient.fetchNearbyBusStops(location.latitude, location.longitude)
+                        .getOrNull()
+                        .orEmpty()
+                }
+                val trainDeferred = async {
+                    if (_uiState.value.showTrainStations) {
+                        TflTransitClient.fetchNearbyTrainStations(location.latitude, location.longitude)
+                            .getOrNull()
+                            .orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                }
+                busDeferred.await() to trainDeferred.await()
             }
             val tflStops = (tflBusStops + trainStations).sortedBy { it.distanceMeters }
 
-            if (tflStops.isNotEmpty()) {
+            if (tflBusStops.isNotEmpty()) {
                 val nearest = tflBusStops.firstOrNull() ?: tflStops.first()
                 _uiState.update { state ->
                     state.copy(
@@ -955,39 +978,43 @@ class TransitViewModel : ViewModel() {
                 return@launch
             }
 
-            // 2. Fallback: OpenStreetMap Overpass API for areas outside London
+            // 2. Fallback outside London: OpenStreetMap Overpass bus stops merged with any TfL-known rail stations
             val osmResult = OverpassBusStopClient.fetchNearbyStops(location.latitude, location.longitude)
-            osmResult.onSuccess { stops ->
-                if (stops.isNotEmpty()) {
-                    val liveArrivals = OverpassBusStopClient.generateLiveArrivalsForStops(stops)
-                    val nearest = stops.first()
-                    _uiState.update { state ->
-                        state.copy(
-                            stops = stops,
-                            selectedStopId = nearest.id,
-                            arrivals = liveArrivals,
-                            trackedArrivalId = null,
-                            hasRealStopsLoaded = true,
-                            isLoadingNearbyStops = false,
-                            isShowingOfflineCache = false,
-                            stopsErrorMessage = null,
-                            mapRecenterTrigger = if (recenterMap) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
-                        )
-                    }
-                    if (_uiState.value.offlineCacheEnabled) {
-                        cachedOfflineStops = stops
-                        cachedOfflineArrivals = liveArrivals
-                        onPersistOfflineCache?.invoke(stops, liveArrivals)
-                    }
+            val osmStops = osmResult.getOrNull().orEmpty()
+            val combinedOutsideStops = (osmStops + trainStations).sortedBy { it.distanceMeters }
+
+            if (combinedOutsideStops.isNotEmpty()) {
+                val generatedArrivals = if (osmStops.isNotEmpty()) {
+                    OverpassBusStopClient.generateLiveArrivalsForStops(osmStops)
                 } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoadingNearbyStops = false,
-                            stopsErrorMessage = "No bus stops found within 1 km"
-                        )
-                    }
+                    emptyList()
                 }
-            }.onFailure {
+                val nearest = osmStops.firstOrNull() ?: combinedOutsideStops.first()
+                _uiState.update { state ->
+                    state.copy(
+                        stops = combinedOutsideStops,
+                        selectedStopId = nearest.id,
+                        arrivals = generatedArrivals,
+                        trackedArrivalId = null,
+                        hasRealStopsLoaded = true,
+                        isLoadingNearbyStops = false,
+                        isShowingOfflineCache = false,
+                        stopsErrorMessage = null,
+                        mapRecenterTrigger = if (recenterMap) state.mapRecenterTrigger + 1 else state.mapRecenterTrigger
+                    )
+                }
+                if (_uiState.value.offlineCacheEnabled) {
+                    cachedOfflineStops = combinedOutsideStops
+                    cachedOfflineArrivals = generatedArrivals
+                    onPersistOfflineCache?.invoke(combinedOutsideStops, generatedArrivals)
+                }
+                trainStations.firstOrNull()?.let { station ->
+                    refreshArrivalsForStop(station, replaceAll = false)
+                }
+                if (!nearest.isTrainStation) {
+                    refreshArrivalsForStop(nearest, replaceAll = false)
+                }
+            } else if (osmResult.isFailure) {
                 if (_uiState.value.offlineCacheEnabled && cachedOfflineStops.isNotEmpty()) {
                     _uiState.update { state ->
                         state.copy(
@@ -1007,6 +1034,13 @@ class TransitViewModel : ViewModel() {
                             stopsErrorMessage = "Unable to reach TfL/OSM stop service"
                         )
                     }
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isLoadingNearbyStops = false,
+                        stopsErrorMessage = "No bus stops found within 1 km"
+                    )
                 }
             }
         }
@@ -1030,14 +1064,32 @@ class TransitViewModel : ViewModel() {
                 } else emptyList()
                 Result.success((tflTrain + rttTrain + nrTrain).sortedBy { it.etaSeconds })
             } else {
-                val tflRes = TflTransitClient.fetchLiveArrivals(stop)
+                val tflRes = if (!stop.id.startsWith("osm_")) {
+                    TflTransitClient.fetchLiveArrivals(stop)
+                } else {
+                    Result.success(emptyList())
+                }
                 if (tflRes.isSuccess && tflRes.getOrNull().orEmpty().isNotEmpty()) {
                     tflRes
-                } else if (bodsKey.isNotBlank()) {
-                    // Fallback outside TfL range (Arriva, Fastrack, Stagecoach, etc.) via UK BODS
-                    BodsTransitClient.fetchLiveNearbyBuses(stop, bodsKey)
                 } else {
-                    tflRes
+                    val bodsRes = if (bodsKey.isNotBlank()) {
+                        BodsTransitClient.fetchLiveNearbyBuses(stop, bodsKey)
+                    } else {
+                        Result.success(emptyList())
+                    }
+                    if (bodsRes.isSuccess && bodsRes.getOrNull().orEmpty().isNotEmpty()) {
+                        bodsRes
+                    } else {
+                        // Outside TfL/BODS fallback: live vehicles from bustimes.org
+                        val btRes = BustimesClient.fetchLiveArrivalsForStop(stop)
+                        if (btRes.isSuccess && btRes.getOrNull().orEmpty().isNotEmpty()) {
+                            btRes
+                        } else if (stop.id.startsWith("osm_")) {
+                            Result.success(OverpassBusStopClient.generateLiveArrivalsForStops(listOf(stop)))
+                        } else {
+                            tflRes
+                        }
+                    }
                 }
             }
 

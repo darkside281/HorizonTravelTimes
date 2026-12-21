@@ -79,9 +79,10 @@ fun MapExplorerScreen(
 ) {
     val colors = TransitTheme.colors
     val context = LocalContext.current
-    var sheetExpanded by remember { mutableStateOf(false) }
-    var showUpcomingStopsPopup by remember { mutableStateOf(false) }
     val selectedStop = uiState.selectedStop
+    var sheetExpanded by remember { mutableStateOf(false) }
+    var noticeExpanded by remember(selectedStop.id) { mutableStateOf(false) }
+    var showUpcomingStopsPopup by remember { mutableStateOf(false) }
 
     if (showUpcomingStopsPopup) {
         UpcomingStopsDialog(
@@ -90,7 +91,7 @@ fun MapExplorerScreen(
         )
     }
 
-    val sheetFraction = if (sheetExpanded) 0.66f else 0.51f
+    val sheetFraction = if (sheetExpanded) 0.78f else 0.51f
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val sheetHeight = maxHeight * sheetFraction
@@ -108,6 +109,7 @@ fun MapExplorerScreen(
                 userLocation = uiState.userGpsLocation,
                 isDarkMode = uiState.isDarkMode,
                 recenterTrigger = uiState.mapRecenterTrigger,
+                cameraTarget = uiState.mapCameraTarget,
                 showLiveBuses = uiState.showLiveBusesOnMap,
                 showWalkingRoute = uiState.showLeaveNow,
                 closedStopIds = if (uiState.showClosureBadges) uiState.closedStopIds else emptySet(),
@@ -458,219 +460,231 @@ fun MapExplorerScreen(
                     }
                 }
 
-                // Stop disruption / closure notice box — ONLY shown when TfL reports an active notice
-                if (uiState.showClosureBadges && uiState.selectedStopNotices.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = colors.delayWarningContainer,
-                        border = BorderStroke(1.dp, colors.delayWarning.copy(alpha = 0.7f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            uiState.selectedStopNotices.forEach { notice ->
-                                Column {
-                                    Text(
-                                        text = notice.category.uppercase(),
-                                        color = colors.delayWarning,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.7.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = notice.description,
-                                        color = colors.textPrimary,
-                                        fontSize = 12.sp,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Additional Stop Info Card (walk time, facilities, serving routes)
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.cardElevated,
-                    border = BorderStroke(1.dp, colors.cardBorder)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = TransitIcons.MyLocation,
-                                    contentDescription = "Distance",
-                                    tint = Color(0xFF2563EB),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = LocationHelper.formatWalkDistance(selectedStop.distanceMeters),
-                                    color = colors.textPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                val activeFilters = uiState.selectedRoutesForCurrentStop
-                                selectedStop.servingRoutes.take(5).forEach { num ->
-                                    val isSelected = activeFilters.isEmpty() || num.uppercase() in activeFilters
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { onToggleRouteFilter(num) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isSelected) {
-                                            if (activeFilters.isNotEmpty()) colors.accentCta else colors.chipSelectedBg
-                                        } else {
-                                            colors.cardSurface
-                                        },
-                                        border = BorderStroke(
-                                            width = 1.dp,
-                                            color = if (isSelected) {
-                                                if (activeFilters.isNotEmpty()) colors.accentCta else colors.chipSelectedBorder.copy(alpha = 0.5f)
-                                            } else {
-                                                colors.cardBorder
-                                            }
-                                        )
-                                    ) {
-                                        Text(
-                                            text = num,
-                                            color = if (isSelected) {
-                                                if (activeFilters.isNotEmpty()) colors.onAccentCta else colors.chipSelectedText
-                                            } else {
-                                                colors.textSecondary.copy(alpha = 0.65f)
-                                            },
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(selectedStop.facilities) { facility ->
-                                val isShelterCue = uiState.showShelterIndicator &&
-                                    (facility.equals("Shelter", ignoreCase = true) || facility.equals("Open air", ignoreCase = true))
-                                if (!uiState.showShelterIndicator &&
-                                    (facility.equals("Shelter", ignoreCase = true) || facility.equals("Open air", ignoreCase = true))
-                                ) {
-                                    return@items
-                                }
-                                val chipBg = when {
-                                    isShelterCue && facility.equals("Shelter", ignoreCase = true) -> colors.livePositiveContainer
-                                    isShelterCue && facility.equals("Open air", ignoreCase = true) -> colors.delayWarningContainer
-                                    else -> colors.cardSurface
-                                }
-                                val chipFg = when {
-                                    isShelterCue && facility.equals("Shelter", ignoreCase = true) -> colors.livePositive
-                                    isShelterCue && facility.equals("Open air", ignoreCase = true) -> colors.delayWarning
-                                    else -> colors.textSecondary
-                                }
-                                val chipLabel = when {
-                                    isShelterCue && facility.equals("Shelter", ignoreCase = true) -> "Sheltered"
-                                    isShelterCue && facility.equals("Open air", ignoreCase = true) -> "No shelter"
-                                    else -> facility
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = chipBg,
-                                    border = BorderStroke(
-                                        0.5.dp,
-                                        if (isShelterCue) chipFg.copy(alpha = 0.5f) else colors.cardBorder
-                                    )
-                                ) {
-                                    Text(
-                                        text = chipLabel,
-                                        color = chipFg,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isShelterCue) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            if (uiState.showSmsShortcut && !selectedStop.isTrainStation && selectedStop.stopCode.isNotBlank()) {
-                                item {
-                                    Surface(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                val smsIntent = Intent(
-                                                    Intent.ACTION_SENDTO,
-                                                    Uri.parse("smsto:87287")
-                                                ).apply {
-                                                    putExtra("sms_body", selectedStop.stopCode)
-                                                }
-                                                runCatching { context.startActivity(smsIntent) }
-                                            },
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = colors.chipSelectedBg,
-                                        border = BorderStroke(0.5.dp, colors.chipSelectedBorder)
-                                    ) {
-                                        Text(
-                                            text = "SMS 87287",
-                                            color = colors.chipSelectedText,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (uiState.stopsErrorMessage != null) {
-                    Text(
-                        text = uiState.stopsErrorMessage,
-                        color = colors.delayWarning,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = when {
-                                uiState.isRefreshingArrivals -> "Refreshing live TfL times…"
-                                uiState.isShowingOfflineCache -> "Offline • Showing cached times"
-                                else -> "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
-                            },
-                            color = if (uiState.isShowingOfflineCache) colors.delayWarning else colors.textSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Stop disruption / closure notice box — compact by default, tap to expand
+                    if (uiState.showClosureBadges && uiState.selectedStopNotices.isNotEmpty()) {
+                        item(key = "stop_notices") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { noticeExpanded = !noticeExpanded },
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.delayWarningContainer,
+                                border = BorderStroke(1.dp, colors.delayWarning.copy(alpha = 0.7f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    uiState.selectedStopNotices.forEach { notice ->
+                                        Column {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = notice.category.uppercase(),
+                                                    color = colors.delayWarning,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.7.sp
+                                                )
+                                                Text(
+                                                    text = if (noticeExpanded) "Less" else "More",
+                                                    color = colors.delayWarning,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = notice.description,
+                                                color = colors.textPrimary,
+                                                fontSize = 12.sp,
+                                                maxLines = if (noticeExpanded) Int.MAX_VALUE else 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Additional Stop Info Card (walk time, facilities, serving routes)
+                    item(key = "stop_info_card") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.cardElevated,
+                            border = BorderStroke(1.dp, colors.cardBorder)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = TransitIcons.MyLocation,
+                                        contentDescription = "Distance",
+                                        tint = Color(0xFF2563EB),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = LocationHelper.formatWalkDistance(selectedStop.distanceMeters),
+                                        color = colors.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                if (selectedStop.servingRoutes.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        val activeFilters = uiState.selectedRoutesForCurrentStop
+                                        items(selectedStop.servingRoutes.take(6)) { num ->
+                                            val isSelected = activeFilters.isEmpty() || num.uppercase() in activeFilters
+                                            Surface(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { onToggleRouteFilter(num) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = if (isSelected) {
+                                                    if (activeFilters.isNotEmpty()) colors.accentCta else colors.chipSelectedBg
+                                                } else {
+                                                    colors.cardSurface
+                                                },
+                                                border = BorderStroke(
+                                                    width = 1.dp,
+                                                    color = if (isSelected) {
+                                                        if (activeFilters.isNotEmpty()) colors.accentCta else colors.chipSelectedBorder.copy(alpha = 0.5f)
+                                                    } else {
+                                                        colors.cardBorder
+                                                    }
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = num,
+                                                    color = if (isSelected) {
+                                                        if (activeFilters.isNotEmpty()) colors.onAccentCta else colors.chipSelectedText
+                                                    } else {
+                                                        colors.textSecondary.copy(alpha = 0.65f)
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(selectedStop.facilities) { facility ->
+                                        val isShelterCue = uiState.showShelterIndicator &&
+                                            (facility.equals("Shelter", ignoreCase = true) || facility.equals("Open air", ignoreCase = true))
+                                        if (!uiState.showShelterIndicator &&
+                                            (facility.equals("Shelter", ignoreCase = true) || facility.equals("Open air", ignoreCase = true))
+                                        ) {
+                                            return@items
+                                        }
+                                        val chipBg = when {
+                                            isShelterCue && facility.equals("Shelter", ignoreCase = true) -> colors.livePositiveContainer
+                                            isShelterCue && facility.equals("Open air", ignoreCase = true) -> colors.delayWarningContainer
+                                            else -> colors.cardSurface
+                                        }
+                                        val chipFg = when {
+                                            isShelterCue && facility.equals("Shelter", ignoreCase = true) -> colors.livePositive
+                                            isShelterCue && facility.equals("Open air", ignoreCase = true) -> colors.delayWarning
+                                            else -> colors.textSecondary
+                                        }
+                                        val chipLabel = when {
+                                            isShelterCue && facility.equals("Shelter", ignoreCase = true) -> "Sheltered"
+                                            isShelterCue && facility.equals("Open air", ignoreCase = true) -> "No shelter"
+                                            else -> facility
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = chipBg,
+                                            border = BorderStroke(
+                                                0.5.dp,
+                                                if (isShelterCue) chipFg.copy(alpha = 0.5f) else colors.cardBorder
+                                            )
+                                        ) {
+                                            Text(
+                                                text = chipLabel,
+                                                color = chipFg,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (isShelterCue) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (uiState.showSmsShortcut && !selectedStop.isTrainStation && selectedStop.stopCode.isNotBlank()) {
+                                        item {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable {
+                                                        val smsIntent = Intent(
+                                                            Intent.ACTION_SENDTO,
+                                                            Uri.parse("smsto:87287")
+                                                        ).apply {
+                                                            putExtra("sms_body", selectedStop.stopCode)
+                                                        }
+                                                        runCatching { context.startActivity(smsIntent) }
+                                                    },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = colors.chipSelectedBg,
+                                                border = BorderStroke(0.5.dp, colors.chipSelectedBorder)
+                                            ) {
+                                                Text(
+                                                    text = "SMS 87287",
+                                                    color = colors.chipSelectedText,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "stop_updated_row") {
+                        if (uiState.stopsErrorMessage != null) {
+                            Text(
+                                text = uiState.stopsErrorMessage,
+                                color = colors.delayWarning,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            )
+                        } else {
+                            Text(
+                                text = when {
+                                    uiState.isRefreshingArrivals -> "Refreshing live TfL times…"
+                                    uiState.isShowingOfflineCache -> "Offline • Showing cached times"
+                                    else -> "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
+                                },
+                                color = if (uiState.isShowingOfflineCache) colors.delayWarning else colors.textSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            )
+                        }
+                    }
                     val stopArrivals = uiState.arrivalsForSelectedStop
                     if (stopArrivals.isEmpty() && selectedStop.isTrainStation) {
                         item {

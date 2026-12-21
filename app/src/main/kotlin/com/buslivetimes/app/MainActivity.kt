@@ -25,6 +25,7 @@ import com.buslivetimes.app.data.AppPreferences
 import com.buslivetimes.app.data.GitHubUpdateChecker
 import com.buslivetimes.app.data.LocationHelper
 import com.buslivetimes.app.data.MainTab
+import com.buslivetimes.app.data.NationalRailClient
 import com.buslivetimes.app.ui.TransitApp
 import com.buslivetimes.app.ui.main.TransitViewModel
 import com.buslivetimes.app.ui.theme.BusLiveTimesTheme
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
 
         // Clean up any leftover downloaded update APK from cache
         GitHubUpdateChecker.cleanupOldUpdateApk(this)
+        NationalRailClient.init(this)
 
         // Restore persisted preferences across restarts and APK updates
         viewModel.setThemeMode(AppPreferences.getThemeMode(this))
@@ -268,6 +270,27 @@ class MainActivity : ComponentActivity() {
                     onClearOfflineCache = {
                         AppPreferences.clearOfflineCache(context)
                         viewModel.clearOfflineCacheState()
+                    },
+                    onBackupRestored = {
+                        viewModel.setThemeMode(AppPreferences.getThemeMode(context))
+                        viewModel.setShowLiveBusesOnMap(AppPreferences.isShowLiveBusesEnabled(context))
+                        viewModel.setShowTrainStations(AppPreferences.isShowTrainStationsEnabled(context))
+                        viewModel.setShowSmsShortcut(AppPreferences.isShowSmsShortcutEnabled(context))
+                        viewModel.setShowLeaveNow(AppPreferences.isShowLeaveNowEnabled(context))
+                        viewModel.setShowClosureBadges(AppPreferences.isShowClosureBadgesEnabled(context))
+                        viewModel.setShowLiveScheduledBadge(AppPreferences.isShowLiveScheduledBadgeEnabled(context))
+                        viewModel.setOfflineCacheEnabled(AppPreferences.isOfflineCacheEnabled(context))
+                        viewModel.setShowShelterIndicator(AppPreferences.isShowShelterIndicatorEnabled(context))
+                        viewModel.setLargerAccessibleText(AppPreferences.isLargerAccessibleTextEnabled(context))
+                        viewModel.setWeeklyUpdateCheckEnabled(AppPreferences.isWeeklyUpdateCheckEnabled(context))
+                        viewModel.setSavedStops(AppPreferences.loadSavedStops(context))
+                        viewModel.setSelectedRoutesByStop(AppPreferences.loadSelectedRoutesByStop(context))
+                        viewModel.setNationalRailToken(AppPreferences.getNationalRailToken(context))
+                        viewModel.setBodsApiKey(AppPreferences.getBodsApiKey(context))
+                        viewModel.setRttCredentials(
+                            AppPreferences.getRttUsername(context),
+                            AppPreferences.getRttPassword(context)
+                        )
                     },
                     onUpdateBadgeChanged = { tag ->
                         AppPreferences.setUpdateAvailableTag(context, tag)

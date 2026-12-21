@@ -1,5 +1,7 @@
 package com.buslivetimes.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -82,6 +84,7 @@ fun OptionsScreen(
     onToggleLargerAccessibleText: () -> Unit = {},
     onToggleWeeklyUpdateCheck: () -> Unit = {},
     onClearOfflineCache: () -> Unit = {},
+    onBackupRestored: () -> Unit = {},
     onUpdateBadgeChanged: (String?) -> Unit = {},
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
@@ -106,6 +109,40 @@ fun OptionsScreen(
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var availableRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
     var maintenanceStatus by remember { mutableStateOf<String?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val json = AppPreferences.exportBackupJson(context)
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+                stream.write(json.toByteArray(Charsets.UTF_8))
+            } ?: error("Unable to open destination file")
+        }.onSuccess {
+            maintenanceStatus = "Backup saved successfully"
+        }.onFailure { err ->
+            maintenanceStatus = "Backup failed: ${err.message ?: "error"}"
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: error("Unable to read backup file")
+            AppPreferences.importBackupJson(context, json).getOrThrow()
+        }.onSuccess { count ->
+            onBackupRestored()
+            pinnedWidgetStopId = AppPreferences.getWidgetStopId(context)
+            HorizonStopWidgetProvider.triggerRefresh(context)
+            maintenanceStatus = "Restored $count settings & saved items"
+        }.onFailure { err ->
+            maintenanceStatus = "Restore failed: ${err.message ?: "invalid file"}"
+        }
+    }
 
     Column(
         modifier = modifier
@@ -926,6 +963,52 @@ fun OptionsScreen(
                     ) {
                         Text(
                             text = "Clear Cache",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            exportBackupLauncher.launch("horizon-travel-times-backup.json")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.chipSelectedBg,
+                            contentColor = colors.chipSelectedText
+                        )
+                    ) {
+                        Text(
+                            text = "Export Backup",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.cardElevated,
+                            contentColor = colors.textPrimary
+                        )
+                    ) {
+                        Text(
+                            text = "Restore Backup",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1

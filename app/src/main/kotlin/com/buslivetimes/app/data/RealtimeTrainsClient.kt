@@ -179,9 +179,9 @@ object RealtimeTrainsClient {
                     else -> operatorRaw.take(14)
                 }
 
-                val serviceId = schedMeta?.optString("identity")?.ifBlank { null }
-                    ?: schedMeta?.optString("uniqueIdentity")?.ifBlank { null }
+                val serviceId = schedMeta?.optString("uniqueIdentity")?.ifBlank { null }
                     ?: schedMeta?.optString("serviceUid")?.ifBlank { null }
+                    ?: schedMeta?.optString("identity")?.ifBlank { null }
                     ?: "${crs}_$i"
                 val clockHint = plannedIso?.substringAfter("T", "")?.take(5).orEmpty()
                 val coachHint = if (numVehicles > 0) "$numVehicles coaches" else ""
@@ -243,26 +243,56 @@ object RealtimeTrainsClient {
         runCatching {
             val accessToken = getAccessToken(refreshToken.trim())
             val today = SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(java.util.Date())
-            val urlStr = "$BASE_URL/gb-nr/service?identity=$serviceIdentity&departureDate=$today"
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 10000
-                useCaches = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Authorization", "Bearer $accessToken")
-                setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/1.9")
+            val encodedId = java.net.URLEncoder.encode(serviceIdentity, "UTF-8")
+            val candidateUrls = buildList {
+                if (serviceIdentity.contains(":")) {
+                    val parts = serviceIdentity.split(":")
+                    add("$BASE_URL/gb-nr/service?uniqueIdentity=$encodedId")
+                    if (parts.size >= 3 && parts[1].isNotBlank() && parts[2].isNotBlank()) {
+                        val encPartId = java.net.URLEncoder.encode(parts[1], "UTF-8")
+                        val encDate = java.net.URLEncoder.encode(parts[2], "UTF-8")
+                        add("$BASE_URL/gb-nr/service?identity=$encPartId&departureDate=$encDate")
+                    }
+                } else {
+                    add("$BASE_URL/gb-nr/service?identity=$encodedId&departureDate=$today")
+                    add("$BASE_URL/gb-nr/service?uniqueIdentity=$encodedId")
+                }
             }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                conn.disconnect()
-                return@runCatching emptyList()
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
 
-            val root = JSONObject(body)
-            val locations = root.optJSONArray("locations") ?: return@runCatching emptyList()
+            var root: JSONObject? = null
+            for (urlStr in candidateUrls) {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/1.9")
+                }
+                val code = conn.responseCode
+                val body = try {
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                } finally {
+                    conn.disconnect()
+                }
+                if (code in 200..299 && body.isNotBlank()) {
+                    val parsed = JSONObject(body)
+                    val locs = parsed.optJSONArray("locations")
+                        ?: parsed.optJSONObject("service")?.optJSONArray("locations")
+                    if (locs != null && locs.length() > 0) {
+                        root = parsed
+                        break
+                    }
+                } else {
+                    Log.w(TAG, "fetchServiceStops HTTP $code for $urlStr: ${body.take(120)}")
+                }
+            }
+
+            val locations = root?.optJSONArray("locations")
+                ?: root?.optJSONObject("service")?.optJSONArray("locations")
+                ?: return@runCatching emptyList()
             val allStops = buildList {
                 for (i in 0 until locations.length()) {
                     val locObj = locations.optJSONObject(i) ?: continue

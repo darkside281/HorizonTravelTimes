@@ -1,10 +1,12 @@
 package com.buslivetimes.app.data
 
+import android.content.Context
 import android.util.Log
 import androidx.compose.ui.graphics.Color
 import com.buslivetimes.app.ui.theme.RouteIndigo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
@@ -22,6 +24,51 @@ object NationalRailClient {
      * Common Greater London / SE London National Rail CRS code mapping.
      */
     private val crsByStationName = mapOf(
+        // South East London & Kent (Southeastern / Thameslink)
+        "nunhead" to "NHD",
+        "peckham rye" to "PMR",
+        "queens road peckham" to "QRP",
+        "queen's road peckham" to "QRP",
+        "denmark hill" to "DMK",
+        "east dulwich" to "EDW",
+        "north dulwich" to "NDL",
+        "herne hill" to "HNH",
+        "tulse hill" to "TUH",
+        "loughborough junction" to "LGJ",
+        "brixton" to "BRX",
+        "elephant & castle" to "EPH",
+        "elephant and castle" to "EPH",
+        "brockley" to "BCY",
+        "honor oak park" to "HPA",
+        "forest hill" to "FOH",
+        "sydenham" to "SYD",
+        "penge east" to "PNE",
+        "penge west" to "PNW",
+        "crofton park" to "CFT",
+        "catford" to "CTF",
+        "catford bridge" to "CFB",
+        "bellingham" to "BGM",
+        "beckenham hill" to "BEC",
+        "beckenham junction" to "BKJ",
+        "ravensbourne" to "RVB",
+        "shortlands" to "SRT",
+        "bromley south" to "BMS",
+        "bromley north" to "BMN",
+        "bickley" to "BKL",
+        "chislehurst" to "CIT",
+        "petts wood" to "PET",
+        "orpington" to "ORP",
+        "new cross" to "NWX",
+        "new cross gate" to "NXG",
+        "st johns" to "SAJ",
+        "ladywell" to "LAD",
+        "hither green" to "HGR",
+        "lee" to "LEE",
+        "mottingham" to "MTG",
+        "new eltham" to "NEH",
+        "grove park" to "GRP",
+        "elmstead woods" to "ESD",
+        "sundridge park" to "SUP",
         "barnehurst" to "BNH",
         "bexleyheath" to "BXH",
         "erith" to "ERH",
@@ -31,6 +78,7 @@ object NationalRailClient {
         "crayford" to "CRY",
         "bexley" to "BXY",
         "sidcup" to "SID",
+        "albany park" to "AYP",
         "falconwood" to "FCN",
         "welling" to "WLI",
         "eltham" to "ELW",
@@ -42,6 +90,24 @@ object NationalRailClient {
         "blackheath" to "BKH",
         "lewisham" to "LEW",
         "greenwich" to "GNW",
+        "maze hill" to "MZH",
+        "westcombe park" to "WCB",
+        "deptford" to "DEP",
+        "kidbrooke" to "KDB",
+        "greenhithe" to "GNH",
+        "gravesend" to "GRV",
+        "stone crossing" to "SCG",
+        "swanscombe" to "SWM",
+        "ebbsfleet" to "EBD",
+        "ebbsfleet international" to "EBD",
+        "sevenoaks" to "SEV",
+        "swanley" to "SAY",
+        "tunbridge wells" to "TBW",
+        "tonbridge" to "TON",
+        "rochester" to "RTR",
+        "chatham" to "CTM",
+        "gillingham" to "GLM",
+        // Central London Terminals & Major Interchanges
         "london bridge" to "LBG",
         "london charing cross" to "CHX",
         "charing cross" to "CHX",
@@ -49,24 +115,107 @@ object NationalRailClient {
         "cannon street" to "CST",
         "waterloo east" to "WAE",
         "london victoria" to "VIC",
+        "victoria" to "VIC",
         "london waterloo" to "WAT",
-        "kidbrooke" to "KDB",
-        "greenhithe" to "GNH",
-        "gravesend" to "GRV",
-        "stone crossing" to "SCG",
-        "swanscombe" to "SWM",
+        "waterloo" to "WAT",
+        "london blackfriars" to "BFR",
+        "blackfriars" to "BFR",
+        "city thameslink" to "CTK",
+        "farringdon" to "ZFD",
         "st pancras" to "STP",
-        "ebbsfleet" to "EBD"
+        "st pancras international" to "STP",
+        "london st pancras" to "STP",
+        "london st pancras international" to "STP",
+        "kings cross" to "KGX",
+        "king's cross" to "KGX",
+        "london kings cross" to "KGX",
+        "london king's cross" to "KGX",
+        "euston" to "EUS",
+        "london euston" to "EUS",
+        "paddington" to "PAD",
+        "london paddington" to "PAD",
+        "marylebone" to "MYB",
+        "london marylebone" to "MYB",
+        "liverpool street" to "LST",
+        "london liverpool street" to "LST",
+        "fenchurch street" to "FST",
+        "london fenchurch street" to "FST",
+        "moorgate" to "MOG",
+        "vauxhall" to "VXH",
+        "clapham junction" to "CLJ",
+        "clapham high street" to "CLP",
+        "wandsworth road" to "WWR",
+        "battersea park" to "BAK",
+        "queenstown road" to "QRB",
+        "east croydon" to "ECR",
+        "west croydon" to "WCY",
+        "norwood junction" to "NWD",
+        "crystal palace" to "CYP",
+        "stratford" to "SRA",
+        "stratford international" to "SFA",
+        "finsbury park" to "FPK",
+        "highbury & islington" to "HHY",
+        "canada water" to "CNW",
+        "surrey quays" to "SQE",
+        "whitechapel" to "ZLW",
+        "shoreditch high street" to "SDC",
+        "dalston junction" to "DLJ",
+        "hackney downs" to "HAC",
+        "tottenham hale" to "TOM",
+        "wimbledon" to "WIM",
+        "richmond" to "RMD",
+        "putney" to "PUT",
+        "balham" to "BAL",
+        "streatham" to "STE",
+        "streatham hill" to "SRH",
+        "streatham common" to "SRC"
     )
+
+    @Volatile
+    private var loadedAssetCrs: Map<String, String> = emptyMap()
+
+    /**
+     * Loads the bundled 2,610-station UK National Rail CRS lookup table from assets.
+     */
+    fun init(context: Context) {
+        if (loadedAssetCrs.isNotEmpty()) return
+        runCatching {
+            val raw = context.assets.open("uk_stations_crs.json").bufferedReader().use { it.readText() }
+            val json = JSONObject(raw)
+            val map = HashMap<String, String>(json.length())
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = json.optString(k)
+                if (k.isNotBlank() && v.length == 3) {
+                    map[k] = v
+                }
+            }
+            loadedAssetCrs = map
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to load uk_stations_crs.json asset", err)
+        }
+    }
 
     fun resolveCrsCode(stationName: String): String? {
         val cleaned = stationName
             .lowercase(Locale.ROOT)
             .replace(" rail station", "")
+            .replace(" underground station", "")
+            .replace(" overground station", "")
             .replace(" station", "")
+            .replace(" (london)", "")
             .trim()
+        val combined = if (loadedAssetCrs.isNotEmpty()) loadedAssetCrs else crsByStationName
         return crsByStationName[cleaned]
+            ?: combined[cleaned]
+            ?: combined["london $cleaned"]
+            ?: combined[cleaned.removePrefix("london ").trim()]
             ?: crsByStationName.entries.firstOrNull { cleaned.contains(it.key) }?.value
+            ?: combined.entries
+                .filter { cleaned.contains(it.key) }
+                .maxByOrNull { it.key.length }
+                ?.value
     }
 
     suspend fun fetchDepartures(

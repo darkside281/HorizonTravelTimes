@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,6 +125,7 @@ fun BusDetailScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
         // Top bar
@@ -638,7 +641,6 @@ fun BusDetailScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         // Primary Track CTA (glowing mint in dark mode, electric blue in light mode)
-        Spacer(modifier = Modifier.weight(1f, fill = true))
         Button(
             onClick = onToggleTrack,
             modifier = Modifier

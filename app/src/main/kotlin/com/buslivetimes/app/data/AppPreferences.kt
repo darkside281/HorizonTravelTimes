@@ -215,6 +215,93 @@ object AppPreferences {
             .apply()
     }
 
+    /**
+     * Exports all user settings, saved stops, trips, route filters, and API keys to JSON
+     * (excluding transient offline cache) so users can back up and restore across reinstalls.
+     */
+    fun exportBackupJson(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val root = JSONObject().apply {
+            put("app", "HorizonTravelTimes")
+            put("backupVersion", 1)
+            put("exportedAtMs", System.currentTimeMillis())
+            put(KEY_THEME_MODE, prefs.getString(KEY_THEME_MODE, AppThemeMode.HORIZON.id))
+            put(KEY_DARK_MODE, prefs.getBoolean(KEY_DARK_MODE, true))
+            put(KEY_SHOW_LIVE_BUSES, prefs.getBoolean(KEY_SHOW_LIVE_BUSES, true))
+            put(KEY_SHOW_TRAIN_STATIONS, prefs.getBoolean(KEY_SHOW_TRAIN_STATIONS, true))
+            put(KEY_SHOW_SMS_SHORTCUT, prefs.getBoolean(KEY_SHOW_SMS_SHORTCUT, true))
+            put(KEY_SHOW_LEAVE_NOW, prefs.getBoolean(KEY_SHOW_LEAVE_NOW, true))
+            put(KEY_SHOW_CLOSURE_BADGES, prefs.getBoolean(KEY_SHOW_CLOSURE_BADGES, true))
+            put(KEY_SHOW_LIVE_SCHEDULED_BADGE, prefs.getBoolean(KEY_SHOW_LIVE_SCHEDULED_BADGE, true))
+            put(KEY_OFFLINE_CACHE_ENABLED, prefs.getBoolean(KEY_OFFLINE_CACHE_ENABLED, true))
+            put(KEY_SHOW_SHELTER_INDICATOR, prefs.getBoolean(KEY_SHOW_SHELTER_INDICATOR, true))
+            put(KEY_LARGER_ACCESSIBLE_TEXT, prefs.getBoolean(KEY_LARGER_ACCESSIBLE_TEXT, false))
+            put(KEY_WEEKLY_UPDATE_CHECK, prefs.getBoolean(KEY_WEEKLY_UPDATE_CHECK, true))
+            put(KEY_SAVED_STOPS, prefs.getString(KEY_SAVED_STOPS, "[]"))
+            put(KEY_SELECTED_ROUTES_BY_STOP, prefs.getString(KEY_SELECTED_ROUTES_BY_STOP, "{}"))
+            put(KEY_SAVED_TRIPS, prefs.getString(KEY_SAVED_TRIPS, "[]"))
+            put(KEY_RECENT_TRIPS, prefs.getString(KEY_RECENT_TRIPS, "[]"))
+            put(KEY_WIDGET_STOP_ID, prefs.getString(KEY_WIDGET_STOP_ID, ""))
+            put(KEY_NATIONAL_RAIL_TOKEN, prefs.getString(KEY_NATIONAL_RAIL_TOKEN, ""))
+            put(KEY_BODS_API_KEY, prefs.getString(KEY_BODS_API_KEY, ""))
+            put(KEY_RTT_USERNAME, prefs.getString(KEY_RTT_USERNAME, ""))
+            put(KEY_RTT_PASSWORD, prefs.getString(KEY_RTT_PASSWORD, ""))
+        }
+        return root.toString(2)
+    }
+
+    /**
+     * Restores settings, saved stops, trips, route filters, and API keys from a JSON backup.
+     * Returns the number of restored entries.
+     */
+    fun importBackupJson(context: Context, json: String): Result<Int> = runCatching {
+        val root = JSONObject(json)
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        var restoredCount = 0
+
+        val boolKeys = listOf(
+            KEY_DARK_MODE,
+            KEY_SHOW_LIVE_BUSES,
+            KEY_SHOW_TRAIN_STATIONS,
+            KEY_SHOW_SMS_SHORTCUT,
+            KEY_SHOW_LEAVE_NOW,
+            KEY_SHOW_CLOSURE_BADGES,
+            KEY_SHOW_LIVE_SCHEDULED_BADGE,
+            KEY_OFFLINE_CACHE_ENABLED,
+            KEY_SHOW_SHELTER_INDICATOR,
+            KEY_LARGER_ACCESSIBLE_TEXT,
+            KEY_WEEKLY_UPDATE_CHECK
+        )
+        boolKeys.forEach { key ->
+            if (root.has(key)) {
+                editor.putBoolean(key, root.optBoolean(key))
+                restoredCount++
+            }
+        }
+
+        val stringKeys = listOf(
+            KEY_THEME_MODE,
+            KEY_SAVED_STOPS,
+            KEY_SELECTED_ROUTES_BY_STOP,
+            KEY_SAVED_TRIPS,
+            KEY_RECENT_TRIPS,
+            KEY_WIDGET_STOP_ID,
+            KEY_NATIONAL_RAIL_TOKEN,
+            KEY_BODS_API_KEY,
+            KEY_RTT_USERNAME,
+            KEY_RTT_PASSWORD
+        )
+        stringKeys.forEach { key ->
+            if (root.has(key)) {
+                editor.putString(key, root.optString(key))
+                restoredCount++
+            }
+        }
+
+        editor.apply()
+        restoredCount
+    }
+
     fun saveOfflineStopsCache(context: Context, stops: List<RouteStop>) {
         val arr = JSONArray()
         stops.take(30).forEach { stop ->

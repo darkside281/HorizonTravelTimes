@@ -73,7 +73,7 @@ fun UpcomingStopsDialog(
     val colors = TransitTheme.colors
     val context = LocalContext.current
     val routes = stop.servingRoutes.ifEmpty { listOf("229") }
-    var selectedRoute by remember(stop.id) { mutableStateOf(routes.first()) }
+    var selectedRoute by remember(stop.id, routes) { mutableStateOf(routes.first()) }
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Stops, 1 = Timetable
     var isLoading by remember { mutableStateOf(true) }
     var upcomingStops by remember { mutableStateOf<List<OrderedRouteStop>>(emptyList()) }

@@ -186,6 +186,8 @@ object TflTransitClient {
                     .removeSuffix("Underground Station")
                     .trim()
 
+            var fallbackResult: List<OrderedRouteStop>? = null
+
             for (dir in directions) {
                 val urlStr = "https://api.tfl.gov.uk/Line/$cleanLine/Route/Sequence/$dir"
                 val branches = runCatching {
@@ -219,6 +221,7 @@ object TflTransitClient {
                 }.getOrDefault(emptyList())
 
                 var bestSlice: MutableList<OrderedRouteStop>? = null
+                var bestHasDestination = false
                 for (branch in branches) {
                     val idxExact = branch.indexOfFirst {
                         it.first.naptanId == stopId || (it.second.isNotBlank() && it.second == stopId)
@@ -229,7 +232,13 @@ object TflTransitClient {
                     val idx = if (idxExact >= 0) idxExact else idxByName
                     if (idx >= 0) {
                         val slice = branch.subList(idx, branch.size).map { it.first }
-                        if (bestSlice == null || slice.size > bestSlice.size) {
+                        val hasDest = cleanDest.isNotBlank() &&
+                            slice.any { cleanStopName(it.name).equals(cleanDest, ignoreCase = true) }
+                        if (bestSlice == null ||
+                            (hasDest && !bestHasDestination) ||
+                            (hasDest == bestHasDestination && slice.size > bestSlice.size)
+                        ) {
+                            bestHasDestination = hasDest
                             bestSlice = slice.toMutableList()
                         }
                     }
@@ -275,17 +284,23 @@ object TflTransitClient {
                             }
                         }
 
-                        if (bestNext.isNullOrEmpty()) return@withContext bestSlice
+                        if (bestNext.isNullOrEmpty()) return@repeat
                         bestNext.forEach { stop ->
                             seenNames.add(cleanStopName(stop.name).lowercase())
                             bestSlice.add(stop)
                         }
                     }
-                    return@withContext bestSlice
+                    val reachesDest = cleanDest.isBlank() ||
+                        bestSlice.any { cleanStopName(it.name).equals(cleanDest, ignoreCase = true) }
+                    if (reachesDest) {
+                        return@withContext bestSlice
+                    } else if (fallbackResult == null) {
+                        fallbackResult = bestSlice
+                    }
                 }
             }
 
-            emptyList()
+            if (cleanDest.isBlank()) fallbackResult ?: emptyList() else emptyList()
         }
 
     /**
@@ -424,7 +439,7 @@ object TflTransitClient {
     suspend fun fetchNearbyTrainStations(
         latitude: Double,
         longitude: Double,
-        radiusMeters: Int = 2500
+        radiusMeters: Int = 1500
     ): Result<List<RouteStop>> = withContext(Dispatchers.IO) {
         runCatching {
             val urlStr =
@@ -791,34 +806,50 @@ object TflTransitClient {
         runCatching {
             val trimmed = query.trim()
             if (trimmed.length < 2) return@runCatching emptyList()
-            val encoded = encodePathSegment(trimmed)
-            val urlStr = "https://api.tfl.gov.uk/StopPoint/Search/$encoded?modes=bus,tube,elizabeth-line,overground,dlr,national-rail&maxResults=8"
-            val body = httpGet(urlStr)
-            val root = JSONObject(body)
-            val matches = root.optJSONArray("matches")
-            val tflMatches = buildList {
-                if (matches != null) {
-                    for (i in 0 until matches.length()) {
-                        val m = matches.optJSONObject(i) ?: continue
-                        val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
-                        val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
-                        val lat = m.optDouble("lat", Double.NaN)
-                        val lon = m.optDouble("lon", Double.NaN)
-                        if (lat.isNaN() || lon.isNaN()) continue
-                        val modesArr = m.optJSONArray("modes")
-                        val modes = buildList {
-                            if (modesArr != null) {
-                                for (j in 0 until modesArr.length()) {
-                                    add(modesArr.optString(j))
+
+            fun queryTfl(q: String): List<StopSearchSuggestion> = runCatching {
+                val encoded = encodePathSegment(q)
+                val urlStr = "https://api.tfl.gov.uk/StopPoint/Search/$encoded?modes=bus,tube,elizabeth-line,overground,dlr,national-rail&maxResults=8"
+                val body = httpGet(urlStr)
+                val root = JSONObject(body)
+                val matches = root.optJSONArray("matches")
+                buildList {
+                    if (matches != null) {
+                        for (i in 0 until matches.length()) {
+                            val m = matches.optJSONObject(i) ?: continue
+                            val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
+                            val name = m.optString("name").takeIf { it.isNotBlank() } ?: continue
+                            val lat = m.optDouble("lat", Double.NaN)
+                            val lon = m.optDouble("lon", Double.NaN)
+                            if (lat.isNaN() || lon.isNaN()) continue
+                            val modesArr = m.optJSONArray("modes")
+                            val modes = buildList {
+                                if (modesArr != null) {
+                                    for (j in 0 until modesArr.length()) {
+                                        add(modesArr.optString(j))
+                                    }
                                 }
                             }
+                            add(StopSearchSuggestion(id, name, modes, lat, lon))
                         }
-                        add(StopSearchSuggestion(id, name, modes, lat, lon))
                     }
+                }
+            }.getOrDefault(emptyList())
+
+            var tflMatches = queryTfl(trimmed)
+
+            // TfL StopPoint/Search often misses queries ending in "station" or "stop"
+            if (tflMatches.size < 2) {
+                val stripped = trimmed
+                    .replace(Regex("\\b(underground|rail|train|bus)?\\s*(station|stop)\\b", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                if (stripped.length >= 2 && !stripped.equals(trimmed, ignoreCase = true)) {
+                    tflMatches = (tflMatches + queryTfl(stripped)).distinctBy { it.id }
                 }
             }
 
-            // Fallback / supplement with OpenStreetMap Nominatim for places, landmarks & postcodes (e.g. London Aquarium)
+            // Fallback / supplement with OpenStreetMap Nominatim for typos (e.g. "victora station"),
+            // places, landmarks & postcodes (e.g. London Aquarium)
             val placeMatches = if (tflMatches.size < 4) {
                 searchPlacesNominatim(trimmed)
             } else {
@@ -1064,7 +1095,7 @@ object TflTransitClient {
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
-            readTimeout = 10000
+            readTimeout = 15000
             useCaches = false
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Cache-Control", "no-cache")

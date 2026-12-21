@@ -1,6 +1,9 @@
 package com.buslivetimes.app.data
 
+import android.location.Location
 import android.util.Log
+import androidx.compose.ui.graphics.Color
+import com.buslivetimes.app.ui.theme.RouteBlue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -101,5 +104,64 @@ object BustimesClient {
         }.onFailure { err ->
             Log.e(TAG, "fetchLiveVehiclesAround failed", err)
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Converts nearby live GPS vehicles from bustimes.org into live arrival estimates
+     * for outside-London stops when TfL and BODS have no coverage.
+     */
+    suspend fun fetchLiveArrivalsForStop(stop: RouteStop): Result<List<BusArrival>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val vehicles = fetchLiveVehiclesAround(stop.latitude, stop.longitude, deltaDeg = 0.04)
+            if (vehicles.isEmpty()) return@runCatching emptyList()
+
+            val knownRoutes = stop.servingRoutes
+                .map { it.trim().uppercase() }
+                .filter { it.isNotBlank() && it !in setOf("42", "18", "108") }
+                .toSet()
+
+            val out = FloatArray(1)
+            vehicles.mapNotNull { v ->
+                val line = v.lineName.trim()
+                if (line.isBlank()) return@mapNotNull null
+                if (knownRoutes.isNotEmpty() && line.uppercase() !in knownRoutes) return@mapNotNull null
+
+                Location.distanceBetween(v.latitude, v.longitude, stop.latitude, stop.longitude, out)
+                val distMeters = out[0]
+                if (distMeters > 4500f) return@mapNotNull null
+
+                val etaSeconds = ((distMeters / 300f) * 60f).toInt().coerceIn(60, 2700)
+                val isDelayed = (v.delaySeconds ?: 0) >= 180
+                val dest = v.destination.ifBlank { "In service" }
+                val stopsAway = (distMeters / 350f).toInt().coerceIn(1, 15)
+
+                BusArrival(
+                    id = "bt_${stop.id}_${line}_${v.vehicleName.ifBlank { dest.hashCode().toString() }}",
+                    routeId = "bt_$line",
+                    routeNumber = line,
+                    routeName = if (v.operatorName.isNotBlank()) "Route $line • ${v.operatorName}" else "Route $line",
+                    destination = dest,
+                    stopId = stop.id,
+                    stopName = stop.name,
+                    bay = stop.bay,
+                    etaSeconds = etaSeconds,
+                    totalJourneySeconds = etaSeconds + 420,
+                    status = if (isDelayed) BusStatus.SLIGHT_DELAY else BusStatus.ON_TIME,
+                    occupancy = OccupancyLevel.MEDIUM,
+                    isWheelchairAccessible = "Step-free" in stop.facilities,
+                    isLiveGps = true,
+                    isNightRoute = line.startsWith("N", ignoreCase = true),
+                    isNearby = stop.isNearby,
+                    currentStopLabel = if (distMeters < 400f) "Approaching ${stop.name}" else "Live GPS • ${(distMeters / 1000f).let { "%.1f km".format(it) }} away",
+                    stopsAway = stopsAway,
+                    routeColor = RouteBlue,
+                    darkBadgeBg = Color(0xFF102A43),
+                    stopSequence = listOf("Live on route", stop.name.take(16), dest.take(16)),
+                    activeStopIndex = 0,
+                    vehicleId = v.vehicleName,
+                    direction = ""
+                )
+            }.sortedBy { it.etaSeconds }.take(10)
+        }
     }
 }

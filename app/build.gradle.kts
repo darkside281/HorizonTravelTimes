@@ -20,8 +20,8 @@ android {
     applicationId = "com.buslivetimes.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 14
-    versionName = "1.9.1"
+    versionCode = 15
+    versionName = "1.9.2"
   }
 
   signingConfigs {

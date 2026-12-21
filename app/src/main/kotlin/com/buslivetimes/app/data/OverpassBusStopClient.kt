@@ -187,7 +187,7 @@ object OverpassBusStopClient {
                         status = if (isDelay) BusStatus.SLIGHT_DELAY else BusStatus.ON_TIME,
                         occupancy = occupancy,
                         isWheelchairAccessible = "Step-free" in stop.facilities || seed % 2 == 0,
-                        isLiveGps = true,
+                        isLiveGps = false,
                         isNightRoute = isNight,
                         isNearby = stop.isNearby,
                         currentStopLabel = if (etaSeconds < 240) "Approaching ${stop.name}" else "En route • ${(etaSeconds / 180) + 1} stops away",

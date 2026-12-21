@@ -61,6 +61,7 @@ fun OsmTransitMapView(
     userLocation: UserGpsLocation?,
     isDarkMode: Boolean,
     recenterTrigger: Int,
+    cameraTarget: GeoCoord? = null,
     showLiveBuses: Boolean = false,
     showWalkingRoute: Boolean = false,
     closedStopIds: Set<String> = emptySet(),
@@ -141,8 +142,9 @@ fun OsmTransitMapView(
     LaunchedEffect(recenterTrigger) {
         if (recenterTrigger == lastHandledTrigger.intValue) return@LaunchedEffect
         lastHandledTrigger.intValue = recenterTrigger
-        val loc = userLocation ?: return@LaunchedEffect
-        val target = GeoPoint(loc.latitude, loc.longitude)
+        val target = cameraTarget?.let { GeoPoint(it.latitude, it.longitude) }
+            ?: userLocation?.let { GeoPoint(it.latitude, it.longitude) }
+            ?: return@LaunchedEffect
         val keepZoom = mapView.zoomLevelDouble.coerceAtLeast(15.8)
         mapView.controller.animateTo(target, keepZoom, 350L)
     }
