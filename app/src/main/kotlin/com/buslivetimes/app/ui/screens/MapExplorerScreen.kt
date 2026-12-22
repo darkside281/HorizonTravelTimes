@@ -2,9 +2,12 @@ package com.buslivetimes.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,9 +46,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,8 +89,11 @@ fun MapExplorerScreen(
 ) {
     val colors = TransitTheme.colors
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val selectedStop = uiState.selectedStop
-    var sheetExpanded by remember { mutableStateOf(false) }
+    // 0 = Collapsed (big map ~84%), 1 = Half (~50%), 2 = Expanded (~78%)
+    var sheetMode by remember { mutableStateOf(1) }
     var noticeExpanded by remember(selectedStop.id) { mutableStateOf(false) }
     var trainFilterQuery by remember(selectedStop.id) { mutableStateOf("") }
     var showUpcomingStopsPopup by remember { mutableStateOf(false) }
@@ -94,17 +105,25 @@ fun MapExplorerScreen(
         )
     }
 
-    val sheetFraction = if (sheetExpanded) 0.78f else 0.51f
+    val targetFraction = when (sheetMode) {
+        0 -> 0.16f
+        2 -> 0.78f
+        else -> 0.51f
+    }
+    val sheetFraction by animateFloatAsState(targetValue = targetFraction, label = "sheetFraction")
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val sheetHeight = maxHeight * sheetFraction
-        val mapCornerOverlap = 28.dp
+        val isLandscape = maxWidth > maxHeight
+        val sheetHeight = if (isLandscape) maxHeight else maxHeight * sheetFraction
+        val mapCornerOverlap = if (isLandscape) 0.dp else 28.dp
+        val mapWidth = if (isLandscape) maxWidth * 0.52f else maxWidth
 
-        // Real interactive OpenStreetMap centered on your GPS location
+        // Real interactive OpenStreetMap (top half in portrait, left 52% split pane in landscape)
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height((maxHeight - sheetHeight + mapCornerOverlap).coerceAtLeast(0.dp))
+                .align(Alignment.TopStart)
+                .width(mapWidth)
+                .height(if (isLandscape) maxHeight else (maxHeight - sheetHeight + mapCornerOverlap).coerceAtLeast(0.dp))
         ) {
             OsmTransitMapView(
                 stops = uiState.stops,
@@ -118,9 +137,17 @@ fun MapExplorerScreen(
                 closedStopIds = if (uiState.showClosureBadges) uiState.closedStopIds else emptySet(),
                 liveBusMarkers = uiState.liveBusMarkers,
                 routePolyline = uiState.activeRoutePolyline,
-                onSelectStop = onSelectStop,
+                onSelectStop = { stopId ->
+                    if (sheetMode == 0) sheetMode = 1
+                    onSelectStop(stopId)
+                },
                 onMapCenterChanged = onMapCenterChanged,
                 onBusMarkerTapped = onOpenDetail,
+                onEmptyMapTapped = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    sheetMode = 0
+                },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -171,12 +198,60 @@ fun MapExplorerScreen(
 
         }
 
+        // Floating one-tap Full-Map toggle button — portrait only (landscape uses side-by-side split view)
+        if (!isLandscape) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = sheetHeight + 66.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable { sheetMode = if (sheetMode == 0) 1 else 0 },
+            shape = CircleShape,
+            color = colors.cardSurface,
+            border = BorderStroke(1.dp, colors.cardBorder),
+            shadowElevation = if (colors.isDark) 0.dp else 6.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                val iconColor = colors.textPrimary
+                val isCollapsed = sheetMode == 0
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    val stroke = 2.dp.toPx()
+                    val pad = 1.dp.toPx()
+                    val w = size.width
+                    val h = size.height
+                    val arm = w * 0.34f
+                    if (!isCollapsed) {
+                        // Expand outward arrows (top-right & bottom-left)
+                        drawLine(iconColor, Offset(w * 0.56f, h * 0.44f), Offset(w - pad, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w - pad - arm, pad), Offset(w - pad, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w - pad, pad + arm), Offset(w - pad, pad), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w * 0.44f, h * 0.56f), Offset(pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(pad + arm, h - pad), Offset(pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(pad, h - pad - arm), Offset(pad, h - pad), strokeWidth = stroke, cap = StrokeCap.Round)
+                    } else {
+                        // Collapse inward arrows (pointing toward centre)
+                        drawLine(iconColor, Offset(w - pad, pad), Offset(w * 0.56f, h * 0.44f), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w * 0.56f, h * 0.44f - arm * 0.85f), Offset(w * 0.56f, h * 0.44f), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w * 0.56f + arm * 0.85f, h * 0.44f), Offset(w * 0.56f, h * 0.44f), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(pad, h - pad), Offset(w * 0.44f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w * 0.44f, h * 0.56f + arm * 0.85f), Offset(w * 0.44f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
+                        drawLine(iconColor, Offset(w * 0.44f - arm * 0.85f, h * 0.56f), Offset(w * 0.44f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
+                    }
+                }
+            }
+        }
+        }
+
         // Floating "Search this area" pill when user pans/zooms away from loaded stops
         if (uiState.showSearchThisArea && !uiState.isLoadingNearbyStops) {
             Surface(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = sheetHeight + 12.dp)
+                    .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
+                    .padding(
+                        start = if (isLandscape) 16.dp else 0.dp,
+                        bottom = if (isLandscape) 16.dp else sheetHeight + 12.dp
+                    )
                     .clip(RoundedCornerShape(999.dp))
                     .clickable(onClick = onSearchThisArea),
                 shape = RoundedCornerShape(999.dp),
@@ -208,7 +283,10 @@ fun MapExplorerScreen(
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = sheetHeight + 12.dp)
+                .padding(
+                    end = if (isLandscape) (maxWidth * 0.48f) + 14.dp else 16.dp,
+                    bottom = if (isLandscape) 16.dp else sheetHeight + 12.dp
+                )
                 .size(44.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onRequestLocation),
@@ -230,7 +308,8 @@ fun MapExplorerScreen(
         // Floating translucent search bar + instant Light / Dark toggle + live TfL autocomplete dropdown (#4)
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(if (isLandscape) Alignment.TopStart else Alignment.TopCenter)
+                .width(mapWidth)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
@@ -255,7 +334,11 @@ fun MapExplorerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectSearchSuggestion(suggestion) }
+                                    .clickable {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        onSelectSearchSuggestion(suggestion)
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -291,24 +374,51 @@ fun MapExplorerScreen(
             }
         }
 
-        // Bottom sheet: Nearest Stops switcher + Selected Stop Details + Live Arrivals
+        // Bottom sheet (portrait) OR right-hand side panel (landscape)
         Surface(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .align(if (isLandscape) Alignment.TopEnd else Alignment.BottomCenter)
+                .width(if (isLandscape) maxWidth * 0.48f else maxWidth)
                 .height(sheetHeight),
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            shape = if (isLandscape) {
+                RoundedCornerShape(topStart = 20.dp, bottomStart = 0.dp)
+            } else {
+                RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            },
             color = colors.cardSurface,
             shadowElevation = if (colors.isDark) 0.dp else 12.dp,
             border = if (colors.isDark) BorderStroke(1.dp, colors.cardBorder) else null
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Grab handle — tap to expand/collapse
+            Column(modifier = Modifier.fillMaxSize().then(if (isLandscape) Modifier.statusBarsPadding() else Modifier)) {
+                // Grab handle (portrait only) — tap to cycle or drag up/down to resize
+                if (!isLandscape) {
+                var dragAccum by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { sheetExpanded = !sheetExpanded }
-                        .padding(top = 10.dp, bottom = 4.dp),
+                        .clickable {
+                            sheetMode = when (sheetMode) {
+                                1 -> 2
+                                2 -> 0
+                                else -> 1
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onDragStart = { dragAccum = 0f },
+                                onVerticalDrag = { _, dragAmount ->
+                                    dragAccum += dragAmount
+                                },
+                                onDragEnd = {
+                                    when {
+                                        dragAccum < -45f -> sheetMode = (sheetMode + 1).coerceAtMost(2)
+                                        dragAccum > 45f -> sheetMode = (sheetMode - 1).coerceAtLeast(0)
+                                    }
+                                    dragAccum = 0f
+                                }
+                            )
+                        }
+                        .padding(top = 10.dp, bottom = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -318,6 +428,9 @@ fun MapExplorerScreen(
                             .clip(RoundedCornerShape(999.dp))
                             .background(colors.cardBorder)
                     )
+                }
+                } else {
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
 
                 // Horizontal quick-switcher of nearest stops sorted by live GPS distance

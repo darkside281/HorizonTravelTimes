@@ -353,10 +353,14 @@ class TransitViewModel : ViewModel() {
     }
 
     fun onMapCenterMoved(latitude: Double, longitude: Double) {
-        val last = lastFetchedLocation ?: return
-        val distOut = FloatArray(1)
-        Location.distanceBetween(last.latitude, last.longitude, latitude, longitude, distOut)
-        val farEnough = distOut[0] >= 380f
+        val last = lastFetchedLocation
+        val farEnough = if (last == null) {
+            true
+        } else {
+            val distOut = FloatArray(1)
+            Location.distanceBetween(last.latitude, last.longitude, latitude, longitude, distOut)
+            distOut[0] >= 180f
+        }
         _uiState.update {
             it.copy(
                 showSearchThisArea = farEnough,

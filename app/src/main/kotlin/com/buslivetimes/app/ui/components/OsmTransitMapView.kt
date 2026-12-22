@@ -35,9 +35,11 @@ import com.buslivetimes.app.data.UserGpsLocation
 import com.buslivetimes.app.ui.theme.TransitTheme
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.DelayedMapListener
+import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -70,6 +72,7 @@ fun OsmTransitMapView(
     onSelectStop: (String) -> Unit,
     onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
     onBusMarkerTapped: (String) -> Unit = {},
+    onEmptyMapTapped: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isPreview = LocalInspectionMode.current
@@ -178,6 +181,19 @@ fun OsmTransitMapView(
             )
 
             view.overlays.clear()
+
+            // Empty-area tap receiver added first so stop/bus markers always take priority
+            view.overlays.add(
+                MapEventsOverlay(
+                    object : MapEventsReceiver {
+                        override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                            onEmptyMapTapped()
+                            return true
+                        }
+                        override fun longPressHelper(p: GeoPoint?): Boolean = false
+                    }
+                )
+            )
 
             // Optional dotted walking line from user's GPS pin to selected stop
             val selectedStopObj = stops.firstOrNull { it.id == selectedStopId }
