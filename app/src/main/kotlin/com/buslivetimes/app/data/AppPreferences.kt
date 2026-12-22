@@ -25,6 +25,7 @@ object AppPreferences {
     private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
     private const val KEY_UPDATE_AVAILABLE_TAG = "update_available_tag"
     private const val KEY_SAVED_STOPS = "saved_stops_json"
+    private const val KEY_SAVED_STOP_ALIASES = "saved_stop_aliases_json"
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
     private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
     private const val KEY_BODS_API_KEY = "bods_api_key"
@@ -682,7 +683,36 @@ object AppPreferences {
         }.getOrDefault(emptyList())
     }
 
-    private fun saveTripList(context: Context, key: String, trips: List<SavedTrip>) {
+    fun getSavedStopAliases(context: Context): Map<String, String> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_STOP_ALIASES, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k).trim()
+                    if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun setSavedStopAlias(context: Context, stopId: String, alias: String) {
+        val current = getSavedStopAliases(context).toMutableMap()
+        val clean = alias.trim()
+        if (clean.isEmpty()) current.remove(stopId) else current[stopId] = clean
+        val obj = JSONObject().apply {
+            current.forEach { (k, v) -> put(k, v) }
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_STOP_ALIASES, obj.toString())
+            .apply()
+    }
+
+    fun saveTripList(context: Context, key: String, trips: List<SavedTrip>) {
         val arr = JSONArray()
         trips.forEach { trip ->
             arr.put(

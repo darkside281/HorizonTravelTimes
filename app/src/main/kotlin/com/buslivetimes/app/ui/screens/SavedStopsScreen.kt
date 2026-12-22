@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,6 +65,70 @@ fun SavedStopsScreen(
     val context = LocalContext.current
     val savedStops = uiState.savedStops
     var pinnedWidgetId by remember { mutableStateOf(AppPreferences.getWidgetStopId(context)) }
+    var stopAliases by remember { mutableStateOf(AppPreferences.getSavedStopAliases(context)) }
+    var renamingStop by remember { mutableStateOf<RouteStop?>(null) }
+
+    renamingStop?.let { target ->
+        var draftName by remember(target.id) { mutableStateOf(stopAliases[target.id].orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { renamingStop = null },
+            containerColor = colors.cardSurface,
+            title = {
+                Text(
+                    text = "Custom name",
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "${target.name} — ${target.bay}",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = draftName,
+                        onValueChange = { draftName = it },
+                        placeholder = { Text("e.g. Home, Work, School run", fontSize = 13.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (stopAliases.containsKey(target.id)) {
+                        TextButton(
+                            onClick = {
+                                AppPreferences.setSavedStopAlias(context, target.id, "")
+                                stopAliases = AppPreferences.getSavedStopAliases(context)
+                                renamingStop = null
+                            }
+                        ) {
+                            Text("Reset", color = colors.delayWarning)
+                        }
+                    }
+                    TextButton(onClick = { renamingStop = null }) {
+                        Text("Cancel", color = colors.textSecondary)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        AppPreferences.setSavedStopAlias(context, target.id, draftName)
+                        stopAliases = AppPreferences.getSavedStopAliases(context)
+                        renamingStop = null
+                    }
+                ) {
+                    Text("Save", color = colors.livePositive, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -228,14 +295,24 @@ fun SavedStopsScreen(
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
+                                        val customName = stopAliases[stop.id]
                                         Text(
-                                            text = "${stop.name} — ${stop.bay}",
+                                            text = customName ?: "${stop.name} — ${stop.bay}",
                                             color = colors.textPrimary,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (customName != null) {
+                                            Text(
+                                                text = "${stop.name} — ${stop.bay}",
+                                                color = colors.textSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = if (nextBus != null) {
@@ -249,6 +326,23 @@ fun SavedStopsScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { renamingStop = stop },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.cardElevated,
+                                        border = BorderStroke(1.dp, colors.cardBorder)
+                                    ) {
+                                        Text(
+                                            text = "Rename",
+                                            color = colors.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     val isPinnedWidget = (pinnedWidgetId ?: savedStops.firstOrNull()?.id) == stop.id
                                     Surface(
                                         modifier = Modifier

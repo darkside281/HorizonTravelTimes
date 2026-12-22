@@ -86,7 +86,7 @@ fun TransitApp(
     onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
     onRefreshBoardAndStatuses: () -> Unit = {},
     onRefreshAllSaved: () -> Unit = {},
-    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onMapCenterChanged: (Double, Double, Double) -> Unit = { _, _, _ -> },
     onSearchThisArea: () -> Unit = {},
     onSelectThemeMode: (AppThemeMode) -> Unit = {}
 ) {

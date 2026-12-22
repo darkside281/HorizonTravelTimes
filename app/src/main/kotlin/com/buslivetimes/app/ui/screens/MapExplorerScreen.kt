@@ -83,7 +83,7 @@ fun MapExplorerScreen(
     onManualRefresh: () -> Unit = {},
     onToggleRouteFilter: (String) -> Unit = {},
     onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
-    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onMapCenterChanged: (Double, Double, Double) -> Unit = { _, _, _ -> },
     onSearchThisArea: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {

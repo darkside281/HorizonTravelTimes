@@ -24,6 +24,11 @@ object TflTransitClient {
     private const val TAG = "TflTransitClient"
     private val palette = listOf(RouteBlue, RouteTeal, RouteIndigo, RouteOrange, RouteAmber)
     private val routeSequenceCache = mutableMapOf<String, RouteSequenceData>()
+    private val timetableCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Pair<String, List<String>>>>()
+    private val disruptionCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<StopNotice>>>()
+    private val closedStopsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Set<String>>>()
+    private const val DISRUPTION_TTL_MS = 3 * 60_000L
+    private const val TIMETABLE_TTL_MS = 15 * 60_000L
 
     /**
      * Fetches and caches the direction-matched TfL Route Sequence (ordered stops + road polyline).
@@ -655,8 +660,13 @@ object TflTransitClient {
     suspend fun fetchStopTimetable(lineId: String, stopId: String): Pair<String, List<String>> =
         withContext(Dispatchers.IO) {
             if (stopId.isBlank() || stopId.startsWith("osm_")) return@withContext "" to emptyList()
+            val cleanLine = lineId.lowercase().trim()
+            val cacheKey = "$cleanLine:$stopId"
+            val nowMs = System.currentTimeMillis()
+            timetableCache[cacheKey]?.let { (ts, cached) ->
+                if (nowMs - ts < TIMETABLE_TTL_MS) return@withContext cached
+            }
             runCatching {
-                val cleanLine = lineId.lowercase().trim()
                 val urlStr = "https://api.tfl.gov.uk/Line/$cleanLine/Timetable/$stopId"
                 val body = httpGet(urlStr)
                 val root = JSONObject(body)
@@ -696,10 +706,12 @@ object TflTransitClient {
                         add("%02d:%02d".format(h % 24, m))
                     }
                 }
-                scheduleName to times
+                val result = scheduleName to times
+                if (times.isNotEmpty()) timetableCache[cacheKey] = System.currentTimeMillis() to result
+                result
             }.onFailure { err ->
                 Log.e(TAG, "fetchStopTimetable failed for $lineId/$stopId", err)
-            }.getOrDefault("" to emptyList())
+            }.getOrDefault(timetableCache[cacheKey]?.second ?: ("" to emptyList()))
         }
 
     /**
@@ -708,6 +720,10 @@ object TflTransitClient {
      */
     suspend fun fetchStopDisruptions(stopId: String): List<StopNotice> = withContext(Dispatchers.IO) {
         if (stopId.isBlank() || stopId.startsWith("osm_")) return@withContext emptyList()
+        val nowMs = System.currentTimeMillis()
+        disruptionCache[stopId]?.let { (ts, cached) ->
+            if (nowMs - ts < DISRUPTION_TTL_MS) return@withContext cached
+        }
         runCatching {
             val urlStr = "https://api.tfl.gov.uk/StopPoint/$stopId/Disruption"
             val body = httpGet(urlStr)
@@ -733,10 +749,12 @@ object TflTransitClient {
                         .ifBlank { "Notice" }
                     add(StopNotice(category = type, description = desc))
                 }
-            }.take(3)
+            }.take(3).also { list ->
+                disruptionCache[stopId] = System.currentTimeMillis() to list
+            }
         }.onFailure { err ->
             Log.e(TAG, "fetchStopDisruptions failed for $stopId", err)
-        }.getOrDefault(emptyList())
+        }.getOrDefault(disruptionCache[stopId]?.second ?: emptyList())
     }
 
     /**
@@ -746,6 +764,11 @@ object TflTransitClient {
     suspend fun fetchClosedStopIds(stops: List<RouteStop>): Set<String> = withContext(Dispatchers.IO) {
         val tflStops = stops.filter { it.id.isNotBlank() && !it.id.startsWith("osm_") }
         if (tflStops.isEmpty()) return@withContext emptySet()
+        val cacheKey = tflStops.map { it.id }.sorted().joinToString(",")
+        val nowMs = System.currentTimeMillis()
+        closedStopsCache[cacheKey]?.let { (ts, cached) ->
+            if (nowMs - ts < DISRUPTION_TTL_MS) return@withContext cached
+        }
         val idSet = tflStops.map { it.id }.toSet()
         val closedIds = mutableSetOf<String>()
         tflStops.map { it.id }.chunked(15).forEach { chunk ->
@@ -772,6 +795,11 @@ object TflTransitClient {
             }.onFailure { err ->
                 Log.w(TAG, "fetchClosedStopIds batch failed", err)
             }
+        }
+        if (closedIds.isNotEmpty()) {
+            closedStopsCache[cacheKey] = System.currentTimeMillis() to closedIds
+        } else if (!closedStopsCache.containsKey(cacheKey)) {
+            closedStopsCache[cacheKey] = System.currentTimeMillis() to emptySet()
         }
         closedIds
     }
@@ -1113,6 +1141,9 @@ object TflTransitClient {
         }
         try {
             val code = conn.responseCode
+            if (code == 429) {
+                error("TfL is busy right now (rate limit) — retrying shortly")
+            }
             if (code !in 200..299) {
                 error("HTTP $code from $urlString")
             }

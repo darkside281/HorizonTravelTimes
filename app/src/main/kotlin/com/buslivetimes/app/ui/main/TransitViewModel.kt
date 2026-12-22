@@ -352,15 +352,45 @@ class TransitViewModel : ViewModel() {
         _uiState.update { it.copy(searchSuggestions = emptyList()) }
     }
 
-    fun onMapCenterMoved(latitude: Double, longitude: Double) {
+    private var lastAutoSearchMs: Long = 0L
+
+    fun onMapCenterMoved(latitude: Double, longitude: Double, zoomLevel: Double = 15.0) {
         val last = lastFetchedLocation
-        val farEnough = if (last == null) {
-            true
+        val distanceMeters = if (last == null) {
+            Float.MAX_VALUE
         } else {
             val distOut = FloatArray(1)
             Location.distanceBetween(last.latitude, last.longitude, latitude, longitude, distOut)
-            distOut[0] >= 180f
+            distOut[0]
         }
+
+        // When zoomed in to street/neighbourhood level (>= 15.0), auto-load stops smoothly
+        if (zoomLevel >= 15.0) {
+            val nowMs = System.currentTimeMillis()
+            val canAutoFetch = distanceMeters >= 450f &&
+                !_uiState.value.isLoadingNearbyStops &&
+                nowMs - lastAutoSearchMs >= 1500L
+            if (canAutoFetch) {
+                lastAutoSearchMs = nowMs
+                isExploringMapArea = true
+                _uiState.update { it.copy(showSearchThisArea = false, pendingMapCenter = null) }
+                fetchNearbyStops(
+                    UserGpsLocation(
+                        latitude = latitude,
+                        longitude = longitude,
+                        accuracyMeters = 20f,
+                        provider = "map"
+                    ),
+                    recenterMap = false
+                )
+            } else {
+                _uiState.update { it.copy(showSearchThisArea = false) }
+            }
+            return
+        }
+
+        // When zoomed out (< 15.0), only show the button once you've panned significantly away
+        val farEnough = distanceMeters >= 650f
         _uiState.update {
             it.copy(
                 showSearchThisArea = farEnough,

@@ -70,7 +70,7 @@ fun OsmTransitMapView(
     liveBusMarkers: List<LiveBusMarker> = emptyList(),
     routePolyline: List<GeoCoord> = emptyList(),
     onSelectStop: (String) -> Unit,
-    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onMapCenterChanged: (Double, Double, Double) -> Unit = { _, _, _ -> },
     onBusMarkerTapped: (String) -> Unit = {},
     onEmptyMapTapped: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -120,13 +120,13 @@ fun OsmTransitMapView(
         val listener = DelayedMapListener(object : MapListener {
             override fun onScroll(event: ScrollEvent?): Boolean {
                 val center = mapView.mapCenter
-                onMapCenterChanged(center.latitude, center.longitude)
+                onMapCenterChanged(center.latitude, center.longitude, mapView.zoomLevelDouble)
                 return false
             }
 
             override fun onZoom(event: ZoomEvent?): Boolean {
                 val center = mapView.mapCenter
-                onMapCenterChanged(center.latitude, center.longitude)
+                onMapCenterChanged(center.latitude, center.longitude, mapView.zoomLevelDouble)
                 return false
             }
         }, 350L)
