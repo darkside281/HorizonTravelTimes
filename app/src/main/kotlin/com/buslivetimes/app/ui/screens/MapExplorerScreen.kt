@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -972,7 +973,7 @@ fun MapExplorerScreen(
                                 .map { list -> list.sortedBy { it.etaSeconds } }
                                 .sortedBy { it.first().etaSeconds }
 
-                            items(grouped, key = { "${platformHeader}_${it.first().id}" }) { group ->
+                            itemsIndexed(grouped, key = { idx, group -> "${platformHeader}_${group.first().id}_$idx" }) { _, group ->
                                 val primary = group.first()
                                 val following = group.drop(1).map { it.etaMinutes }
                                 MapArrivalCard(
@@ -995,7 +996,7 @@ fun MapExplorerScreen(
                             .map { list -> list.sortedBy { it.etaSeconds } }
                             .sortedBy { it.first().etaSeconds }
 
-                        items(groupedArrivals, key = { it.first().id }) { group ->
+                        itemsIndexed(groupedArrivals, key = { idx, group -> "${group.first().id}_$idx" }) { _, group ->
                             val primary = group.first()
                             val following = group.drop(1).map { it.etaMinutes }
                             MapArrivalCard(

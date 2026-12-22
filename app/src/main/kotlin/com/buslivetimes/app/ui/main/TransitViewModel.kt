@@ -412,7 +412,7 @@ class TransitViewModel : ViewModel() {
                         arrival.copy(
                             etaSeconds = nextEta,
                             activeStopIndex = nextStopIndex,
-                            stopsAway = ((nextEta / 180) + 1).coerceIn(1, arrival.stopSequence.size)
+                            stopsAway = ((nextEta / 180) + 1).coerceIn(1, arrival.stopSequence.size.coerceAtLeast(1))
                         )
                     }
                     val updatedFix = state.trackedVehicleFix?.let { fix ->
