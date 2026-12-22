@@ -176,6 +176,22 @@ fun SavedStopsScreen(
                             .sortedBy { it.etaSeconds }
                             .take(3)
                         val nextBus = stopArrivals.firstOrNull()
+                        val isStopClosed = uiState.showClosureBadges && stop.id in uiState.closedStopIds
+                        val lineDisruptions = if (uiState.showClosureBadges) {
+                            uiState.serviceStatuses.filter { status ->
+                                !status.statusSeverityDescription.equals("Good Service", ignoreCase = true) &&
+                                    stop.servingRoutes.any { route ->
+                                        val r = route.trim()
+                                        r.length >= 2 && (
+                                            status.name.equals(r, ignoreCase = true) ||
+                                                status.id.equals(r, ignoreCase = true) ||
+                                                (r.length >= 4 && status.name.contains(r, ignoreCase = true))
+                                            )
+                                    }
+                            }.take(2)
+                        } else {
+                            emptyList()
+                        }
 
                         Surface(
                             modifier = Modifier
@@ -272,6 +288,54 @@ fun SavedStopsScreen(
                                 }
 
                                 Spacer(modifier = Modifier.height(10.dp))
+
+                                if (isStopClosed || lineDisruptions.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (isStopClosed) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0x28EF4444))
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "STOP CLOSED",
+                                                    color = Color(0xFFEF4444),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    letterSpacing = 0.5.sp
+                                                )
+                                            }
+                                        }
+                                        lineDisruptions.forEach { disruption ->
+                                            val isSevere = disruption.statusSeverityDescription.contains("severe", ignoreCase = true) ||
+                                                disruption.statusSeverityDescription.contains("suspend", ignoreCase = true) ||
+                                                disruption.statusSeverityDescription.contains("closed", ignoreCase = true)
+                                            val bg = if (isSevere) Color(0x28EF4444) else colors.delayWarningContainer
+                                            val fg = if (isSevere) Color(0xFFEF4444) else colors.delayWarning
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(bg)
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${disruption.name}: ${disruption.statusSeverityDescription}",
+                                                    color = fg,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
 
                                 if (stopArrivals.isNotEmpty()) {
                                     Column(

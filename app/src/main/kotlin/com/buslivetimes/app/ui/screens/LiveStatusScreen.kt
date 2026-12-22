@@ -2,6 +2,7 @@ package com.buslivetimes.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -338,12 +343,23 @@ private fun GoodServiceTile(
                     .background(colors.livePositive.copy(alpha = 0.2f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "✓",
-                    color = colors.livePositive,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                val tickColor = colors.livePositive
+                Canvas(modifier = Modifier.size(10.dp)) {
+                    val path = Path().apply {
+                        moveTo(size.width * 0.16f, size.height * 0.52f)
+                        lineTo(size.width * 0.42f, size.height * 0.78f)
+                        lineTo(size.width * 0.86f, size.height * 0.24f)
+                    }
+                    drawPath(
+                        path = path,
+                        color = tickColor,
+                        style = Stroke(
+                            width = 1.8.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
             }
         }
     }

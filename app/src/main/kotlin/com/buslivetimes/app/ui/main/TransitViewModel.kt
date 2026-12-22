@@ -57,6 +57,9 @@ data class TransitUiState(
     val bodsApiKey: String = "",
     val rttUsername: String = "",
     val rttPassword: String = "",
+    val nationalRailEnabled: Boolean = true,
+    val bodsEnabled: Boolean = true,
+    val rttEnabled: Boolean = true,
     val selectedTab: MainTab = MainTab.MAP,
     val searchQuery: String = "",
     val selectedStopId: String = "central",
@@ -298,10 +301,18 @@ class TransitViewModel : ViewModel() {
     }
 
     fun refreshAllSavedStops() {
+        refreshServiceStatuses()
         val saved = _uiState.value.savedStops
         if (saved.isEmpty()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingSaved = true) }
+            if (_uiState.value.showClosureBadges) {
+                val checkedIds = saved.map { it.id }.toSet()
+                val closed = TflTransitClient.fetchClosedStopIds(saved)
+                _uiState.update { state ->
+                    state.copy(closedStopIds = (state.closedStopIds - checkedIds) + closed)
+                }
+            }
             saved.forEach { stop ->
                 if (!stop.id.startsWith("osm_")) {
                     val result = TflTransitClient.fetchLiveArrivals(stop)
@@ -437,6 +448,7 @@ class TransitViewModel : ViewModel() {
                             ?: state.savedStops.firstOrNull { it.id == sid }
                         if (stop != null && !stop.id.startsWith("osm_")) {
                             refreshArrivalsForStop(stop)
+                            if (state.showClosureBadges) refreshStopNotices(stop.id)
                         }
                     }
                     val trackedBus = state.arrivals.firstOrNull {
@@ -455,6 +467,7 @@ class TransitViewModel : ViewModel() {
         val stop = state.stops.firstOrNull { it.id == state.selectedStopId } ?: return
         if (state.hasRealStopsLoaded && !stop.id.startsWith("osm_")) {
             refreshArrivalsForStop(stop)
+            refreshStopNotices(stop.id)
         } else {
             state.userGpsLocation?.let { fetchNearbyStops(it) }
         }
@@ -501,6 +514,42 @@ class TransitViewModel : ViewModel() {
         if (enabled) {
             _uiState.value.userGpsLocation?.let { fetchNearbyStops(it) }
         }
+    }
+
+    fun setNationalRailEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(nationalRailEnabled = enabled) }
+    }
+
+    fun setBodsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(bodsEnabled = enabled) }
+    }
+
+    fun setRttEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(rttEnabled = enabled) }
+    }
+
+    fun toggleNationalRailEnabled(): Boolean {
+        val next = !_uiState.value.nationalRailEnabled
+        _uiState.update { it.copy(nationalRailEnabled = next) }
+        val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
+        if (current != null && current.isTrainStation) refreshArrivalsForStop(current, replaceAll = true)
+        return next
+    }
+
+    fun toggleBodsEnabled(): Boolean {
+        val next = !_uiState.value.bodsEnabled
+        _uiState.update { it.copy(bodsEnabled = next) }
+        val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
+        if (current != null && !current.isTrainStation) refreshArrivalsForStop(current)
+        return next
+    }
+
+    fun toggleRttEnabled(): Boolean {
+        val next = !_uiState.value.rttEnabled
+        _uiState.update { it.copy(rttEnabled = next) }
+        val current = _uiState.value.stops.firstOrNull { it.id == _uiState.value.selectedStopId }
+        if (current != null && current.isTrainStation) refreshArrivalsForStop(current, replaceAll = true)
+        return next
     }
 
     fun setNationalRailToken(token: String) {
@@ -964,14 +1013,14 @@ class TransitViewModel : ViewModel() {
                     refreshArrivalsForStop(stop, replaceAll = (idx == 0))
                 }
                 refreshStopNotices(nearest.id)
-                // Batch-check all nearby stops in the background so closed stops show red rings right away
+                // Batch-check all nearby stops in the background so closed stops show red rings
+                // and reopened stops clear their red ring right away
                 if (_uiState.value.showClosureBadges) {
                     viewModelScope.launch {
+                        val checkedIds = tflStops.map { it.id }.toSet()
                         val closed = TflTransitClient.fetchClosedStopIds(tflStops)
-                        if (closed.isNotEmpty()) {
-                            _uiState.update { state ->
-                                state.copy(closedStopIds = state.closedStopIds + closed)
-                            }
+                        _uiState.update { state ->
+                            state.copy(closedStopIds = (state.closedStopIds - checkedIds) + closed)
                         }
                     }
                 }
@@ -1050,19 +1099,24 @@ class TransitViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingArrivals = true) }
 
-            val nrToken = _uiState.value.nationalRailToken
-            val bodsKey = _uiState.value.bodsApiKey
-            val rttUser = _uiState.value.rttUsername
-            val rttPass = _uiState.value.rttPassword
+            val nrToken = if (_uiState.value.nationalRailEnabled) _uiState.value.nationalRailToken else ""
+            val bodsKey = if (_uiState.value.bodsEnabled) _uiState.value.bodsApiKey else ""
+            val rttUser = if (_uiState.value.rttEnabled) _uiState.value.rttUsername else ""
+            val rttPass = if (_uiState.value.rttEnabled) _uiState.value.rttPassword else ""
             val result = if (stop.isTrainStation) {
-                val tflTrain = TflTransitClient.fetchLiveArrivals(stop).getOrDefault(emptyList())
-                val rttTrain = if (rttUser.isNotBlank()) {
-                    RealtimeTrainsClient.fetchDepartures(stop, rttUser).getOrDefault(emptyList())
-                } else emptyList()
-                val nrTrain = if (rttTrain.isEmpty() && nrToken.isNotBlank()) {
+                val nrTrain = if (nrToken.isNotBlank()) {
                     NationalRailClient.fetchDepartures(stop, nrToken).getOrDefault(emptyList())
                 } else emptyList()
-                Result.success((tflTrain + rttTrain + nrTrain).sortedBy { it.etaSeconds })
+                if (nrTrain.isNotEmpty()) {
+                    // Rail Data Marketplace already includes Elizabeth line, Overground & National Rail — avoid duplicates
+                    Result.success(nrTrain.sortedBy { it.etaSeconds })
+                } else {
+                    val tflTrain = TflTransitClient.fetchLiveArrivals(stop).getOrDefault(emptyList())
+                    val rttTrain = if (rttUser.isNotBlank()) {
+                        RealtimeTrainsClient.fetchDepartures(stop, rttUser).getOrDefault(emptyList())
+                    } else emptyList()
+                    Result.success((tflTrain + rttTrain).sortedBy { it.etaSeconds })
+                }
             } else {
                 val tflRes = if (!stop.id.startsWith("osm_")) {
                     TflTransitClient.fetchLiveArrivals(stop)

@@ -31,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,6 +83,7 @@ fun MapExplorerScreen(
     val selectedStop = uiState.selectedStop
     var sheetExpanded by remember { mutableStateOf(false) }
     var noticeExpanded by remember(selectedStop.id) { mutableStateOf(false) }
+    var trainFilterQuery by remember(selectedStop.id) { mutableStateOf("") }
     var showUpcomingStopsPopup by remember { mutableStateOf(false) }
 
     if (showUpcomingStopsPopup) {
@@ -465,8 +467,13 @@ fun MapExplorerScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Stop disruption / closure notice box — compact by default, tap to expand
-                    if (uiState.showClosureBadges && uiState.selectedStopNotices.isNotEmpty()) {
+                    // Combined disruption / notice box (TfL + National Rail stacked neatly) — compact by default, tap to expand
+                    val nrMessages = if (selectedStop.isTrainStation && uiState.arrivalsForSelectedStop.any { it.id.startsWith("nr_") }) {
+                        com.buslivetimes.app.data.NationalRailClient.getStationMessages(selectedStop.name)
+                    } else emptyList()
+                    val tflNotices = if (uiState.showClosureBadges) uiState.selectedStopNotices else emptyList()
+                    val totalNoticeCount = tflNotices.size + nrMessages.size
+                    if (totalNoticeCount > 0) {
                         item(key = "stop_notices") {
                             Surface(
                                 modifier = Modifier
@@ -479,9 +486,9 @@ fun MapExplorerScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    uiState.selectedStopNotices.forEach { notice ->
+                                    tflNotices.forEachIndexed { idx, notice ->
                                         Column {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -495,12 +502,14 @@ fun MapExplorerScreen(
                                                     fontWeight = FontWeight.Bold,
                                                     letterSpacing = 0.7.sp
                                                 )
-                                                Text(
-                                                    text = if (noticeExpanded) "Less" else "More",
-                                                    color = colors.delayWarning,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
+                                                if (idx == 0) {
+                                                    Text(
+                                                        text = if (noticeExpanded) "Less" else "More",
+                                                        color = colors.delayWarning,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
                                             }
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
@@ -509,6 +518,55 @@ fun MapExplorerScreen(
                                                 fontSize = 12.sp,
                                                 maxLines = if (noticeExpanded) Int.MAX_VALUE else 2,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (idx < tflNotices.lastIndex || nrMessages.isNotEmpty()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(1.dp)
+                                                    .background(colors.delayWarning.copy(alpha = 0.25f))
+                                            )
+                                        }
+                                    }
+                                    nrMessages.forEachIndexed { idx, msg ->
+                                        Column {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "NATIONAL RAIL NOTICE",
+                                                    color = colors.delayWarning,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    letterSpacing = 0.7.sp
+                                                )
+                                                if (tflNotices.isEmpty() && idx == 0) {
+                                                    Text(
+                                                        text = if (noticeExpanded) "Less" else "More",
+                                                        color = colors.delayWarning,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = msg,
+                                                color = colors.textPrimary,
+                                                fontSize = 12.sp,
+                                                maxLines = if (noticeExpanded) Int.MAX_VALUE else 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (idx < nrMessages.lastIndex) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(1.dp)
+                                                    .background(colors.delayWarning.copy(alpha = 0.25f))
                                             )
                                         }
                                     }
@@ -665,6 +723,19 @@ fun MapExplorerScreen(
                     }
 
                     item(key = "stop_updated_row") {
+                        val sourceLabel = remember(uiState.arrivalsForSelectedStop, uiState.isShowingOfflineCache) {
+                            if (uiState.isShowingOfflineCache) return@remember null
+                            val items = uiState.arrivalsForSelectedStop
+                            if (items.isEmpty()) return@remember null
+                            val labels = buildList {
+                                if (items.any { !it.id.startsWith("nr_") && !it.id.startsWith("rtt_") && !it.id.startsWith("bt_") && !it.id.startsWith("osm_") }) add("TfL")
+                                if (items.any { it.id.startsWith("nr_") }) add("Rail Data")
+                                if (items.any { it.id.startsWith("rtt_") }) add("RTT")
+                                if (items.any { it.id.startsWith("bt_") }) add("bustimes")
+                                if (items.any { it.id.startsWith("osm_") }) add("OSM")
+                            }
+                            if (labels.isNotEmpty()) labels.joinToString(" • ") else null
+                        }
                         if (uiState.stopsErrorMessage != null) {
                             Text(
                                 text = uiState.stopsErrorMessage,
@@ -673,16 +744,40 @@ fun MapExplorerScreen(
                                 modifier = Modifier.padding(horizontal = 2.dp)
                             )
                         } else {
-                            Text(
-                                text = when {
-                                    uiState.isRefreshingArrivals -> "Refreshing live TfL times…"
-                                    uiState.isShowingOfflineCache -> "Offline • Showing cached times"
-                                    else -> "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
-                                },
-                                color = if (uiState.isShowingOfflineCache) colors.delayWarning else colors.textSecondary,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 2.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = when {
+                                        uiState.isRefreshingArrivals -> "Refreshing live times…"
+                                        uiState.isShowingOfflineCache -> "Offline • Showing cached times"
+                                        else -> "Updated ${uiState.lastUpdatedSecondsAgo}s ago • Auto-refresh 30s"
+                                    },
+                                    color = if (uiState.isShowingOfflineCache) colors.delayWarning else colors.textSecondary,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (sourceLabel != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = colors.cardElevated,
+                                        border = BorderStroke(1.dp, colors.cardBorder)
+                                    ) {
+                                        Text(
+                                            text = sourceLabel,
+                                            color = colors.textSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     val stopArrivals = uiState.arrivalsForSelectedStop
@@ -773,10 +868,84 @@ fun MapExplorerScreen(
                             }
                         }
                     } else if (selectedStop.isTrainStation) {
-                        // Group train departures by platform header (e.g. "Platform 3", "Eastbound - Platform 2")
-                        val byPlatform = stopArrivals
+                        item(key = "train_filter_bar") {
+                            OutlinedTextField(
+                                value = trainFilterQuery,
+                                onValueChange = { trainFilterQuery = it },
+                                placeholder = {
+                                    Text(
+                                        text = "Filter destination, platform or operator…",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary,
+                                        maxLines = 1
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = TransitIcons.Search,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                trailingIcon = if (trainFilterQuery.isNotBlank()) {
+                                    {
+                                        Text(
+                                            text = "×",
+                                            color = colors.textSecondary,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clickable { trainFilterQuery = "" }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else null,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                        }
+
+                        val q = trainFilterQuery.trim()
+                        val filteredTrains = if (q.isEmpty()) {
+                            stopArrivals
+                        } else {
+                            stopArrivals.filter {
+                                it.destination.contains(q, ignoreCase = true) ||
+                                    it.bay.contains(q, ignoreCase = true) ||
+                                    it.routeNumber.contains(q, ignoreCase = true) ||
+                                    it.originName.contains(q, ignoreCase = true)
+                            }
+                        }
+
+                        if (filteredTrains.isEmpty()) {
+                            item(key = "train_filter_empty") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.cardElevated,
+                                    border = BorderStroke(1.dp, colors.cardBorder)
+                                ) {
+                                    Text(
+                                        text = "No trains matching \"$q\".",
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Group train departures by platform header, sorted numerically (Platform 1, 2, ... 10, 11)
+                        val platformComparator = compareBy<String>(
+                            { if (it.contains("TBC", ignoreCase = true) || it.contains("Live Departures", ignoreCase = true)) 1 else 0 },
+                            { Regex("\\d+").find(it)?.value?.toIntOrNull() ?: 999 },
+                            { it }
+                        )
+                        val byPlatform = filteredTrains
                             .groupBy { it.bay.ifBlank { "Station Departures" } }
-                            .toSortedMap()
+                            .toSortedMap(platformComparator)
 
                         byPlatform.forEach { (platformHeader, platformTrains) ->
                             item(key = "plat_$platformHeader") {

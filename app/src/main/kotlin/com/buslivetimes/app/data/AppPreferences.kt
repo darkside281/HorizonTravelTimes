@@ -30,6 +30,9 @@ object AppPreferences {
     private const val KEY_BODS_API_KEY = "bods_api_key"
     private const val KEY_RTT_USERNAME = "rtt_api_username"
     private const val KEY_RTT_PASSWORD = "rtt_api_password"
+    private const val KEY_NATIONAL_RAIL_ENABLED = "national_rail_enabled"
+    private const val KEY_BODS_ENABLED = "bods_enabled"
+    private const val KEY_RTT_ENABLED = "rtt_enabled"
     private const val KEY_SAVED_TRIPS = "saved_trips_json"
     private const val KEY_RECENT_TRIPS = "recent_trips_json"
     private const val KEY_WIDGET_STOP_ID = "widget_stop_id"
@@ -533,6 +536,42 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SELECTED_ROUTES_BY_STOP, root.toString())
+            .apply()
+    }
+
+    fun isNationalRailEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_NATIONAL_RAIL_ENABLED, true)
+    }
+
+    fun setNationalRailEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_NATIONAL_RAIL_ENABLED, enabled)
+            .apply()
+    }
+
+    fun isBodsEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BODS_ENABLED, true)
+    }
+
+    fun setBodsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BODS_ENABLED, enabled)
+            .apply()
+    }
+
+    fun isRttEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_RTT_ENABLED, true)
+    }
+
+    fun setRttEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_RTT_ENABLED, enabled)
             .apply()
     }
 

@@ -89,6 +89,9 @@ fun OptionsScreen(
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
     onSaveRttCredentials: (String, String) -> Unit = { _, _ -> },
+    onToggleNationalRailEnabled: () -> Unit = {},
+    onToggleBodsEnabled: () -> Unit = {},
+    onToggleRttEnabled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = TransitTheme.colors
@@ -564,6 +567,11 @@ fun OptionsScreen(
         var rttUserInput by remember(uiState.rttUsername) { mutableStateOf(uiState.rttUsername) }
         val rttReady = rttUserInput.isNotBlank()
         val configuredCount = listOf(tokenInput.isNotBlank(), bodsInput.isNotBlank(), rttReady).count { it }
+        val activeCount = listOf(
+            tokenInput.isNotBlank() && uiState.nationalRailEnabled,
+            bodsInput.isNotBlank() && uiState.bodsEnabled,
+            rttReady && uiState.rttEnabled
+        ).count { it }
 
         SectionLabel(text = "DATA & API KEYS")
         Spacer(modifier = Modifier.height(8.dp))
@@ -590,16 +598,16 @@ fun OptionsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Realtime Trains, National Rail & UK BODS • $configuredCount of 3 saved",
+                            text = "Rail Data, RTT & UK BODS • $activeCount active • $configuredCount saved",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
                     }
                     StatusChip(
                         text = if (apiKeysExpanded) "Done" else "Configure",
-                        bg = if (configuredCount > 0) colors.chipSelectedBg else colors.cardElevated,
-                        fg = if (configuredCount > 0) colors.livePositive else colors.textSecondary,
-                        border = if (configuredCount > 0) colors.chipSelectedBorder else colors.cardBorder
+                        bg = if (activeCount > 0) colors.chipSelectedBg else colors.cardElevated,
+                        fg = if (activeCount > 0) colors.livePositive else colors.textSecondary,
+                        border = if (activeCount > 0) colors.chipSelectedBorder else colors.cardBorder
                     )
                 }
 
@@ -617,17 +625,35 @@ fun OptionsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "National Rail LDBWS Token",
-                                color = colors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (tokenInput.isNotBlank()) "Saved ✓" else "Optional",
-                                color = if (tokenInput.isNotBlank()) colors.livePositive else colors.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Rail Data Marketplace API Key",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = when {
+                                        tokenInput.isBlank() -> "Optional"
+                                        uiState.nationalRailEnabled -> "Active ✓"
+                                        else -> "Paused (key kept)"
+                                    },
+                                    color = when {
+                                        tokenInput.isBlank() -> colors.textSecondary
+                                        uiState.nationalRailEnabled -> colors.livePositive
+                                        else -> colors.delayWarning
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Switch(
+                                checked = uiState.nationalRailEnabled,
+                                onCheckedChange = { onToggleNationalRailEnabled() },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF042218),
+                                    checkedTrackColor = colors.livePositive
+                                )
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
@@ -643,7 +669,7 @@ fun OptionsScreen(
                                 tokenInput = it
                                 onSaveNationalRailToken(it)
                             },
-                            placeholder = { Text("Paste OpenLDBWS token…", fontSize = 13.sp) },
+                            placeholder = { Text("Paste Consumer key…", fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
@@ -658,17 +684,35 @@ fun OptionsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "UK BODS API Key",
-                                color = colors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (bodsInput.isNotBlank()) "Saved ✓" else "Optional",
-                                color = if (bodsInput.isNotBlank()) colors.livePositive else colors.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "UK BODS API Key",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = when {
+                                        bodsInput.isBlank() -> "Optional"
+                                        uiState.bodsEnabled -> "Active ✓"
+                                        else -> "Paused (key kept)"
+                                    },
+                                    color = when {
+                                        bodsInput.isBlank() -> colors.textSecondary
+                                        uiState.bodsEnabled -> colors.livePositive
+                                        else -> colors.delayWarning
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Switch(
+                                checked = uiState.bodsEnabled,
+                                onCheckedChange = { onToggleBodsEnabled() },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF042218),
+                                    checkedTrackColor = colors.livePositive
+                                )
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
@@ -699,17 +743,35 @@ fun OptionsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Realtime Trains API (api.rtt.io)",
-                                color = colors.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (rttReady) "Saved ✓" else "Optional",
-                                color = if (rttReady) colors.livePositive else colors.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Realtime Trains API (data.rtt.io)",
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = when {
+                                        !rttReady -> "Optional"
+                                        uiState.rttEnabled -> "Active ✓"
+                                        else -> "Paused (token kept)"
+                                    },
+                                    color = when {
+                                        !rttReady -> colors.textSecondary
+                                        uiState.rttEnabled -> colors.livePositive
+                                        else -> colors.delayWarning
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Switch(
+                                checked = uiState.rttEnabled,
+                                onCheckedChange = { onToggleRttEnabled() },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFF042218),
+                                    checkedTrackColor = colors.livePositive
+                                )
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))

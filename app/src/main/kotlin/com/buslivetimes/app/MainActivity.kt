@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
             AppPreferences.getRttUsername(this),
             AppPreferences.getRttPassword(this)
         )
+        viewModel.setNationalRailEnabled(AppPreferences.isNationalRailEnabled(this))
+        viewModel.setBodsEnabled(AppPreferences.isBodsEnabled(this))
+        viewModel.setRttEnabled(AppPreferences.isRttEnabled(this))
 
         enableEdgeToEdge()
         setContent {
@@ -313,6 +316,18 @@ class MainActivity : ComponentActivity() {
                         viewModel.setRttCredentials(user, pass)
                         AppPreferences.setRttUsername(context, user)
                         AppPreferences.setRttPassword(context, pass)
+                    },
+                    onToggleNationalRailEnabled = {
+                        val next = viewModel.toggleNationalRailEnabled()
+                        AppPreferences.setNationalRailEnabled(context, next)
+                    },
+                    onToggleBodsEnabled = {
+                        val next = viewModel.toggleBodsEnabled()
+                        AppPreferences.setBodsEnabled(context, next)
+                    },
+                    onToggleRttEnabled = {
+                        val next = viewModel.toggleRttEnabled()
+                        AppPreferences.setRttEnabled(context, next)
                     },
                     onSelectSearchSuggestion = viewModel::selectSearchSuggestion,
                     onRefreshBoardAndStatuses = viewModel::refreshBoardAndStatuses,

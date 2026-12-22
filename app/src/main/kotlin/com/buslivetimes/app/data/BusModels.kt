@@ -150,6 +150,12 @@ data class BusRoute(
     val stops: List<String>
 )
 
+data class CoachInfo(
+    val number: String,
+    val isFirstClass: Boolean = false,
+    val loadingPercent: Int? = null
+)
+
 data class BusArrival(
     val id: String,
     val routeId: String,
@@ -176,7 +182,12 @@ data class BusArrival(
     val vehicleId: String = "",
     val direction: String = "",
     val isTrain: Boolean = false,
-    val coachCount: Int = 0
+    val coachCount: Int = 0,
+    val originName: String = "",
+    val futureDelay: Boolean = false,
+    val futureCancellation: Boolean = false,
+    val isReverseFormation: Boolean = false,
+    val coachLoadings: List<CoachInfo> = emptyList()
 ) {
     val isDue: Boolean
         get() = etaSeconds <= 60

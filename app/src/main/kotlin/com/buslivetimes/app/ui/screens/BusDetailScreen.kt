@@ -103,7 +103,9 @@ fun BusDetailScreen(
             ),
             preferredDirection = arrival.direction.takeIf { it.isNotBlank() },
             destinationHint = arrival.destination.takeIf { it.isNotBlank() },
-            rttServiceIdentity = arrival.vehicleId.takeIf { arrival.id.startsWith("rtt_") },
+            rttServiceIdentity = arrival.vehicleId.takeIf {
+                arrival.id.startsWith("rtt_") || arrival.id.startsWith("nr_")
+            },
             onDismiss = { showCallingStopsPopup = false }
         )
     }
@@ -158,6 +160,8 @@ fun BusDetailScreen(
                 )
                 Text(
                     text = listOf(arrival.routeName, arrival.bay)
+                        .flatMap { it.split("•") }
+                        .map { it.trim() }
                         .filter { it.isNotBlank() }
                         .distinct()
                         .joinToString(" • "),
@@ -306,13 +310,108 @@ fun BusDetailScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (isRefreshing) {
-                        "Refreshing live TfL data…"
+                        "Refreshing live data…"
                     } else {
                         "Updated ${lastUpdatedSecondsAgo}s ago • Auto-refresh 15s"
                     },
                     color = colors.textSecondary.copy(alpha = 0.78f),
                     fontSize = 11.sp
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                val detailSource = when {
+                    arrival.id.startsWith("nr_") -> "Rail Data"
+                    arrival.id.startsWith("rtt_") -> "RTT"
+                    arrival.id.startsWith("bt_") -> "bustimes"
+                    arrival.id.startsWith("osm_") -> "OSM"
+                    else -> "TfL"
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.cardElevated,
+                        border = BorderStroke(1.dp, colors.cardBorder)
+                    ) {
+                        Text(
+                            text = "Source: $detailSource",
+                            color = colors.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (arrival.originName.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = colors.cardElevated,
+                            border = BorderStroke(1.dp, colors.cardBorder)
+                        ) {
+                            Text(
+                                text = "From ${arrival.originName}",
+                                color = colors.textSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                if (arrival.futureDelay || arrival.futureCancellation || arrival.isReverseFormation) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (arrival.futureCancellation) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0x33EF4444),
+                                border = BorderStroke(1.dp, Color(0x66EF4444))
+                            ) {
+                                Text(
+                                    text = "Part-cancelled ahead",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (arrival.futureDelay) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = colors.delayWarningContainer,
+                                border = BorderStroke(1.dp, colors.delayWarning.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "Delay ahead",
+                                    color = colors.delayWarning,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (arrival.isReverseFormation) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = colors.cardElevated,
+                                border = BorderStroke(1.dp, colors.cardBorder)
+                            ) {
+                                Text(
+                                    text = "Reverse order",
+                                    color = colors.textSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -579,27 +678,68 @@ fun BusDetailScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
+                    val coachesToDraw = arrival.coachLoadings.take(12)
+                    val hasLoadingData = coachesToDraw.any { it.loadingPercent != null }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        for (c in 1..arrival.coachCount.coerceAtMost(12)) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF003688)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "$c",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        if (coachesToDraw.isNotEmpty()) {
+                            coachesToDraw.forEach { coach ->
+                                val bg = when {
+                                    coach.loadingPercent == null -> Color(0xFF003688)
+                                    coach.loadingPercent >= 80 -> Color(0xFFDC2626)
+                                    coach.loadingPercent >= 50 -> Color(0xFFD97706)
+                                    else -> Color(0xFF059669)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(24.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(bg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (coach.isFirstClass) "${coach.number}★" else coach.number,
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            for (c in 1..arrival.coachCount.coerceAtMost(12)) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(22.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFF003688)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$c",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
+                    }
+                    if (hasLoadingData || coachesToDraw.any { it.isFirstClass }) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val legend = buildList {
+                            if (hasLoadingData) add("Green Quiet • Amber Busy • Red Full")
+                            if (coachesToDraw.any { it.isFirstClass }) add("★ First Class")
+                        }.joinToString("  •  ")
+                        Text(
+                            text = legend,
+                            color = colors.textSecondary,
+                            fontSize = 10.sp
+                        )
                     }
                 }
             }
@@ -624,7 +764,7 @@ fun BusDetailScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (arrival.isTrain) "View calling stops & timetable" else "View upcoming stops & timetable",
+                    text = if (arrival.isTrain) "View calling stops" else "View upcoming stops & timetable",
                     color = colors.chipSelectedText,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold

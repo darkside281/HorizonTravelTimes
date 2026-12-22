@@ -7,18 +7,39 @@ import com.buslivetimes.app.ui.theme.RouteIndigo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
-import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * Live UK National Rail client powered by Rail Data Marketplace (OpenLDBWS REST/JSON):
+ * https://api1.raildata.org.uk/1010-live-departure-board-dep1_2/LDBWS/api/20220120/GetDepBoardWithDetails/{crs}
+ *
+ * Users supply their own Consumer key in Options -> DATA & API KEYS (stored locally only).
+ */
 object NationalRailClient {
 
     private const val TAG = "NationalRailClient"
-    private const val LDBWS_ENDPOINT = "https://lite.realtime.nationalrail.co.uk/OpenLDBWS/ldb12.asmx"
+    private const val RDM_ENDPOINT =
+        "https://api1.raildata.org.uk/1010-live-departure-board-dep1_2/LDBWS/api/20220120/GetDepBoardWithDetails"
+    private const val RDM_FALLBACK_ENDPOINT =
+        "https://api1.raildata.org.uk/1010-live-departure-board-dep1_2/LDBWS/api/20220120/GetDepartureBoard"
+
+    private val cachedStopsByServiceId = ConcurrentHashMap<String, List<OrderedRouteStop>>()
+    private val cachedMessagesByCrs = ConcurrentHashMap<String, List<String>>()
+
+    fun getCachedStops(serviceId: String?): List<OrderedRouteStop> {
+        if (serviceId.isNullOrBlank()) return emptyList()
+        return cachedStopsByServiceId[serviceId].orEmpty()
+    }
+
+    fun getStationMessages(stationName: String?): List<String> {
+        if (stationName.isNullOrBlank()) return emptyList()
+        val crs = resolveCrsCode(stationName) ?: return emptyList()
+        return cachedMessagesByCrs[crs].orEmpty()
+    }
 
     /**
      * Common Greater London / SE London National Rail CRS code mapping.
@@ -225,164 +246,261 @@ object NationalRailClient {
     ): Result<List<BusArrival>> = withContext(Dispatchers.IO) {
         runCatching {
             val token = apiToken.trim()
-            if (token.isEmpty()) error("No National Rail LDBWS token configured")
+            if (token.isEmpty()) error("No Rail Data Marketplace API key configured")
 
             val crs = resolveCrsCode(stop.name)
                 ?: error("Unknown CRS code for ${stop.name}")
 
-            val soapBody = """
-                <?xml version="1.0" encoding="utf-8"?>
-                <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
-                               xmlns:ldb="http://thalesgroup.com/RTTI/2021-11-01/ldb/"
-                               xmlns:typ="http://thalesgroup.com/RTTI/2013-11-28/Token/types">
-                  <soap:Header>
-                    <typ:AccessToken>
-                      <typ:TokenValue>${escapeXml(token)}</typ:TokenValue>
-                    </typ:AccessToken>
-                  </soap:Header>
-                  <soap:Body>
-                    <ldb:GetDepartureBoardRequest>
-                      <ldb:numRows>$numRows</ldb:numRows>
-                      <ldb:crs>$crs</ldb:crs>
-                    </ldb:GetDepartureBoardRequest>
-                  </soap:Body>
-                </soap:Envelope>
-            """.trimIndent()
-
-            val conn = (URL(LDBWS_ENDPOINT).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 9000
-                readTimeout = 10000
-                setRequestProperty("Content-Type", "text/xml; charset=utf-8")
-                setRequestProperty("SOAPAction", "http://thalesgroup.com/RTTI/2012-01-13/ldb/GetDepartureBoard")
+            fun fetchUrl(urlStr: String): Result<String> {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 9000
+                    readTimeout = 10000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("x-apikey", token)
+                    setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/1.9")
+                }
+                return try {
+                    val code = conn.responseCode
+                    val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()
+                        ?.use { it.readText() }
+                        .orEmpty()
+                    if (code in 200..299 && text.isNotBlank()) {
+                        Result.success(text)
+                    } else {
+                        val msg = "RDM LDBWS HTTP $code: ${text.take(140)}"
+                        Log.w(TAG, "$msg for $urlStr")
+                        Result.failure(IllegalStateException(msg))
+                    }
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    conn.disconnect()
+                }
             }
 
-            try {
-                conn.outputStream.use { it.write(soapBody.toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val responseText = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    .orEmpty()
-                if (code !in 200..299) {
-                    error("LDBWS HTTP $code")
+            // 1. Primary call: GetDepBoardWithDetails (max 10 rows — includes calling stops, coach loading & origin)
+            val detailedRes = fetchUrl("$RDM_ENDPOINT/$crs?numRows=${numRows.coerceIn(1, 10)}")
+            val detailedList = detailedRes.getOrNull()
+                ?.let { parseJsonDepartures(it, stop, crs) }
+                .orEmpty()
+
+            // 2. If station is busy (hit 10-row cap) OR detailed endpoint failed, also fetch GetDepartureBoard (up to 40 rows)
+            val extraList = if (detailedList.size >= 10 || detailedRes.isFailure) {
+                val boardRes = fetchUrl("$RDM_FALLBACK_ENDPOINT/$crs?numRows=40")
+                if (boardRes.isFailure && detailedList.isEmpty()) {
+                    throw (detailedRes.exceptionOrNull() ?: boardRes.exceptionOrNull() ?: IllegalStateException("RDM empty response"))
                 }
-                parseSoapDepartures(responseText, stop, crs)
-            } finally {
-                conn.disconnect()
+                boardRes.getOrNull()?.let { parseJsonDepartures(it, stop, crs) }.orEmpty()
+            } else {
+                emptyList()
+            }
+
+            if (extraList.isEmpty()) {
+                detailedList
+            } else {
+                val seenIds = detailedList.map { it.vehicleId }.toHashSet()
+                val merged = detailedList + extraList.filter { it.vehicleId !in seenIds }
+                merged.sortedBy { it.etaSeconds }
             }
         }.onFailure { err ->
             Log.e(TAG, "fetchDepartures failed for ${stop.name}", err)
         }
     }
 
-    private fun parseSoapDepartures(
-        xml: String,
+    private fun parseJsonDepartures(
+        json: String,
         stop: RouteStop,
         crs: String
     ): List<BusArrival> {
-        val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }
-        val parser = factory.newPullParser()
-        parser.setInput(StringReader(xml))
+        val root = JSONObject(json)
 
-        val results = mutableListOf<BusArrival>()
-        var inService = false
-        var inDestination = false
-        var currentTag = ""
-
-        var std = ""
-        var etd = ""
-        var platform = ""
-        var operatorName = ""
-        var destinationName = ""
-        var destinationCrs = ""
-        var serviceId = ""
-
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> {
-                    currentTag = parser.name.orEmpty()
-                    when (currentTag) {
-                        "service" -> {
-                            inService = true
-                            std = ""; etd = ""; platform = ""; operatorName = ""
-                            destinationName = ""; destinationCrs = ""; serviceId = ""
-                        }
-                        "destination" -> if (inService) inDestination = true
-                    }
-                }
-
-                XmlPullParser.TEXT -> {
-                    if (inService) {
-                        val txt = parser.text?.trim().orEmpty()
-                        if (txt.isNotEmpty()) {
-                            when {
-                                inDestination && currentTag == "locationName" -> destinationName = txt
-                                inDestination && currentTag == "crs" -> destinationCrs = txt
-                                currentTag == "std" -> std = txt
-                                currentTag == "etd" -> etd = txt
-                                currentTag == "platform" -> platform = txt
-                                currentTag == "operator" -> operatorName = txt
-                                currentTag == "serviceID" -> serviceId = txt
-                            }
-                        }
-                    }
-                }
-
-                XmlPullParser.END_TAG -> {
-                    when (parser.name) {
-                        "destination" -> inDestination = false
-                        "service" -> {
-                            inService = false
-                            if (std.isNotBlank() && destinationName.isNotBlank()) {
-                                val effectiveTime = if (etd.matches(Regex("\\d{2}:\\d{2}"))) etd else std
-                                val etaSeconds = secondsUntilClockTime(effectiveTime)
-                                val isDelayed = !etd.equals("On time", ignoreCase = true) && etd.isNotBlank()
-                                val destLabel = if (destinationCrs.isNotBlank()) {
-                                    "$destinationName ($destinationCrs)"
-                                } else destinationName
-                                val statusLabel = when {
-                                    etd.equals("On time", ignoreCase = true) -> "On time"
-                                    etd.isNotBlank() -> "Expected $etd"
-                                    else -> "Scheduled $std"
-                                }
-                                val platLabel = if (platform.isNotBlank()) "Platform $platform" else "Platform TBC"
-
-                                results.add(
-                                    BusArrival(
-                                        id = "nr_${crs}_${serviceId.ifBlank { std }}",
-                                        routeId = "nr_$crs",
-                                        routeNumber = if (platform.isNotBlank()) "P$platform" else "NR",
-                                        routeName = operatorName.ifBlank { "National Rail" },
-                                        destination = destLabel,
-                                        stopId = stop.id,
-                                        stopName = stop.name,
-                                        bay = platLabel,
-                                        etaSeconds = etaSeconds,
-                                        totalJourneySeconds = (etaSeconds + 600).coerceAtLeast(900),
-                                        status = if (isDelayed) BusStatus.SLIGHT_DELAY else BusStatus.ON_TIME,
-                                        occupancy = OccupancyLevel.MEDIUM,
-                                        isWheelchairAccessible = true,
-                                        isLiveGps = true,
-                                        isNightRoute = false,
-                                        isNearby = stop.isNearby,
-                                        currentStopLabel = "$std • $statusLabel",
-                                        stopsAway = 1,
-                                        routeColor = RouteIndigo,
-                                        darkBadgeBg = if (isDelayed) Color(0xFF332912) else Color(0xFF1E2244),
-                                        stopSequence = listOf(stop.name.take(12), destinationName.take(12)),
-                                        activeStopIndex = 0
-                                    )
-                                )
-                            }
-                        }
-                    }
-                    currentTag = ""
+        // Parse & cache station-wide National Rail disruption messages (nrccMessages[])
+        val nrccArr = root.optJSONArray("nrccMessages")
+        val stationMessages = buildList {
+            if (nrccArr != null) {
+                for (m in 0 until nrccArr.length()) {
+                    val raw = nrccArr.optJSONObject(m)?.optString("Value").orEmpty()
+                        .replace(Regex("<[^>]*>"), " ")
+                        .replace("&amp;", "&")
+                        .replace("&nbsp;", " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    if (raw.isNotBlank()) add(raw)
                 }
             }
-            event = parser.next()
+        }
+        if (stationMessages.isNotEmpty()) {
+            cachedMessagesByCrs[crs] = stationMessages
+        } else {
+            cachedMessagesByCrs.remove(crs)
+        }
+
+        val services = root.optJSONArray("trainServices") ?: return emptyList()
+        val results = mutableListOf<BusArrival>()
+
+        for (i in 0 until services.length()) {
+            val svc = services.optJSONObject(i) ?: continue
+            val std = svc.optString("std").trim()
+            val etd = svc.optString("etd").trim()
+            val isCancelled = svc.optBoolean("isCancelled", false) ||
+                etd.equals("Cancelled", ignoreCase = true)
+            val futureDelay = svc.optBoolean("futureDelay", false)
+            val futureCancellation = svc.optBoolean("futureCancellation", false)
+            val isReverseFormation = svc.optBoolean("isReverseFormation", false)
+            val platformVal = svc.optString("platform")
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                .orEmpty()
+            val operatorRaw = svc.optString("operator").trim().ifBlank { "National Rail" }
+
+            // Parse per-coach formation (class & loading %)
+            val coachesArr = svc.optJSONObject("formation")?.optJSONArray("coaches")
+            val coachLoadings = buildList {
+                if (coachesArr != null) {
+                    for (c in 0 until coachesArr.length()) {
+                        val cObj = coachesArr.optJSONObject(c) ?: continue
+                        val num = cObj.optString("number").ifBlank { "${c + 1}" }
+                        val isFirst = cObj.optString("coachClass").equals("First", ignoreCase = true)
+                        val loading = if (cObj.optBoolean("loadingSpecified", false)) {
+                            cObj.optInt("loading", -1).takeIf { it in 0..100 }
+                        } else null
+                        add(CoachInfo(number = num, isFirstClass = isFirst, loadingPercent = loading))
+                    }
+                }
+            }
+            val coachCount = svc.optInt("length", 0).takeIf { it > 0 } ?: coachLoadings.size.coerceAtLeast(0)
+            val delayReason = svc.optString("delayReason").takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            val serviceId = svc.optString("serviceID").trim()
+                .ifBlank { "${crs}_${std}_$i" }
+
+            val originName = svc.optJSONArray("origin")?.optJSONObject(0)
+                ?.optString("locationName")?.trim().orEmpty()
+
+            val destArr = svc.optJSONArray("destination")
+            val destObj = destArr?.optJSONObject(0)
+            val destName = destObj?.optString("locationName")?.trim()
+                ?.takeIf { it.isNotBlank() } ?: continue
+            val destVia = destObj.optString("via").trim()
+            val fullDest = if (destVia.isNotBlank() && !destVia.equals("null", ignoreCase = true)) {
+                "$destName $destVia"
+            } else {
+                destName
+            }
+
+            // Cache subsequent calling points with delays, cancellations & detach warnings
+            val callingGroups = svc.optJSONArray("subsequentCallingPoints")
+            val callingList = callingGroups?.optJSONObject(0)?.optJSONArray("callingPoint")
+            if (callingList != null && callingList.length() > 0) {
+                val parsedStops = buildList {
+                    val boardLabel = if (std.isNotBlank()) {
+                        "${stop.name.substringBefore("(").trim()} ($std)"
+                    } else {
+                        stop.name.substringBefore("(").trim()
+                    }
+                    add(OrderedRouteStop("nr_origin_$serviceId", boardLabel, stop.latitude, stop.longitude))
+                    for (j in 0 until callingList.length()) {
+                        val cp = callingList.optJSONObject(j) ?: continue
+                        val cpName = cp.optString("locationName").trim().takeIf { it.isNotBlank() } ?: continue
+                        val st = cp.optString("st").trim()
+                        val et = cp.optString("et").trim()
+                        val cpCancelled = cp.optBoolean("isCancelled", false) || et.equals("Cancelled", ignoreCase = true)
+                        val detachFront = cp.optBoolean("detachFront", false)
+                        val cpStatus = when {
+                            cpCancelled -> "Cancelled"
+                            et.matches(Regex("\\d{2}:\\d{2}")) && st.isNotBlank() && et != st -> "$st → $et"
+                            et.equals("Delayed", ignoreCase = true) && st.isNotBlank() -> "$st • Delayed"
+                            st.isNotBlank() -> st
+                            et.isNotBlank() -> et
+                            else -> ""
+                        }
+                        val suffix = buildString {
+                            if (cpStatus.isNotBlank()) append(" ($cpStatus)")
+                            if (detachFront) append(" • Split")
+                        }
+                        add(OrderedRouteStop("nr_${serviceId}_$j", "$cpName$suffix", 0.0, 0.0))
+                    }
+                }
+                cachedStopsByServiceId[serviceId] = parsedStops
+            }
+
+            val displayOperator = when {
+                operatorRaw.contains("Southeastern", ignoreCase = true) -> "Southeastern"
+                operatorRaw.contains("Thameslink", ignoreCase = true) -> "Thameslink"
+                operatorRaw.contains("Southern", ignoreCase = true) -> "Southern"
+                operatorRaw.contains("Elizabeth", ignoreCase = true) -> "Elizabeth line"
+                operatorRaw.contains("Great Western", ignoreCase = true) -> "GWR"
+                operatorRaw.contains("South Western", ignoreCase = true) -> "SWR"
+                operatorRaw.contains("Greater Anglia", ignoreCase = true) -> "Greater Anglia"
+                else -> operatorRaw.take(14)
+            }
+
+            val effectiveTime = when {
+                etd.matches(Regex("\\d{2}:\\d{2}")) -> etd
+                std.matches(Regex("\\d{2}:\\d{2}")) -> std
+                else -> ""
+            }
+            val etaSeconds = if (effectiveTime.isNotBlank()) secondsUntilClockTime(effectiveTime) else 300
+            val isDelayed = !isCancelled &&
+                !etd.equals("On time", ignoreCase = true) &&
+                etd.isNotBlank() &&
+                etd != std
+
+            val platformLabel = if (platformVal.isNotBlank()) "Platform $platformVal" else "Platform TBC"
+            val coachHint = if (coachCount > 0) "$coachCount coaches" else ""
+            val routeNameText = when {
+                isCancelled -> "Cancelled"
+                platformVal.isNotBlank() && coachHint.isNotBlank() -> "$platformLabel • $coachHint"
+                platformVal.isNotBlank() -> platformLabel
+                coachHint.isNotBlank() -> coachHint
+                else -> displayOperator
+            }
+            val statusLabel = when {
+                isCancelled -> svc.optString("cancelReason").takeIf { it.isNotBlank() && it != "null" } ?: "Cancelled"
+                delayReason != null && etd.matches(Regex("\\d{2}:\\d{2}")) -> "Exp $etd (was $std) • $delayReason"
+                delayReason != null -> "Scheduled $std • $delayReason"
+                etd.equals("On time", ignoreCase = true) -> "Scheduled $std • National Rail"
+                etd.matches(Regex("\\d{2}:\\d{2}")) -> "Scheduled $std • Exp $etd • National Rail"
+                etd.equals("Delayed", ignoreCase = true) -> "Scheduled $std • Delayed • National Rail"
+                else -> "Scheduled $std • National Rail"
+            }
+
+            results.add(
+                BusArrival(
+                    id = "nr_${crs}_${serviceId.ifBlank { std }}",
+                    routeId = operatorRaw.lowercase(Locale.ROOT),
+                    routeNumber = displayOperator,
+                    routeName = routeNameText,
+                    destination = fullDest,
+                    stopId = stop.id,
+                    stopName = stop.name,
+                    bay = platformLabel,
+                    etaSeconds = etaSeconds.coerceAtLeast(0),
+                    totalJourneySeconds = (etaSeconds + 600).coerceAtLeast(900),
+                    status = if (isDelayed || isCancelled) BusStatus.SLIGHT_DELAY else BusStatus.ON_TIME,
+                    occupancy = OccupancyLevel.MEDIUM,
+                    isWheelchairAccessible = true,
+                    isLiveGps = true,
+                    isNightRoute = false,
+                    isNearby = stop.isNearby,
+                    currentStopLabel = statusLabel,
+                    stopsAway = 1,
+                    routeColor = RouteIndigo,
+                    darkBadgeBg = if (isDelayed || isCancelled) Color(0xFF332912) else Color(0xFF1E2244),
+                    stopSequence = listOf("Approaching", stop.name.substringBefore("(").trim(), destName.substringBefore("(").trim()),
+                    activeStopIndex = if (etaSeconds <= 180) 1 else 0,
+                    vehicleId = serviceId,
+                    direction = "",
+                    isTrain = true,
+                    coachCount = coachCount,
+                    originName = originName,
+                    futureDelay = futureDelay,
+                    futureCancellation = futureCancellation,
+                    isReverseFormation = isReverseFormation,
+                    coachLoadings = coachLoadings
+                )
+            )
         }
 
         return results.sortedBy { it.etaSeconds }
@@ -405,11 +523,4 @@ object NationalRailClient {
         if (diffSec < -3600) diffSec += 24 * 3600 // next day (e.g. after midnight)
         return diffSec.coerceAtLeast(0)
     }
-
-    private fun escapeXml(input: String): String =
-        input.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
 }

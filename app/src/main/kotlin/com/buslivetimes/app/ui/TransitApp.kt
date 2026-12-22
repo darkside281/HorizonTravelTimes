@@ -80,6 +80,9 @@ fun TransitApp(
     onSaveNationalRailToken: (String) -> Unit = {},
     onSaveBodsApiKey: (String) -> Unit = {},
     onSaveRttCredentials: (String, String) -> Unit = { _, _ -> },
+    onToggleNationalRailEnabled: () -> Unit = {},
+    onToggleBodsEnabled: () -> Unit = {},
+    onToggleRttEnabled: () -> Unit = {},
     onSelectSearchSuggestion: (StopSearchSuggestion) -> Unit = {},
     onRefreshBoardAndStatuses: () -> Unit = {},
     onRefreshAllSaved: () -> Unit = {},
@@ -205,7 +208,10 @@ fun TransitApp(
                             onUpdateBadgeChanged = onUpdateBadgeChanged,
                             onSaveNationalRailToken = onSaveNationalRailToken,
                             onSaveBodsApiKey = onSaveBodsApiKey,
-                            onSaveRttCredentials = onSaveRttCredentials
+                            onSaveRttCredentials = onSaveRttCredentials,
+                            onToggleNationalRailEnabled = onToggleNationalRailEnabled,
+                            onToggleBodsEnabled = onToggleBodsEnabled,
+                            onToggleRttEnabled = onToggleRttEnabled
                         )
                     }
                 }

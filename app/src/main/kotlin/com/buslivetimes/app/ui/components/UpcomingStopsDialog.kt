@@ -54,6 +54,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.buslivetimes.app.data.AppPreferences
 import com.buslivetimes.app.data.BusArrivalAlertManager
 import com.buslivetimes.app.data.OrderedRouteStop
+import com.buslivetimes.app.data.NationalRailClient
 import com.buslivetimes.app.data.RealtimeTrainsClient
 import com.buslivetimes.app.data.RouteStop
 import com.buslivetimes.app.data.TflTransitClient
@@ -115,7 +116,10 @@ fun UpcomingStopsDialog(
     LaunchedEffect(stop.id, selectedRoute, selectedMode, rttServiceIdentity) {
         isLoading = true
         if (selectedMode == 0) {
-            val rttStops = if (!rttServiceIdentity.isNullOrBlank()) {
+            val cachedNrStops = if (AppPreferences.isNationalRailEnabled(context)) {
+                NationalRailClient.getCachedStops(rttServiceIdentity)
+            } else emptyList()
+            val rttStops = if (cachedNrStops.isEmpty() && !rttServiceIdentity.isNullOrBlank() && AppPreferences.isRttEnabled(context)) {
                 val rttToken = AppPreferences.getRttUsername(context)
                 if (rttToken.isNotBlank()) {
                     RealtimeTrainsClient.fetchServiceStops(
@@ -125,10 +129,10 @@ fun UpcomingStopsDialog(
                     )
                 } else emptyList()
             } else emptyList()
-            upcomingStops = if (rttStops.isNotEmpty()) {
-                rttStops
-            } else {
-                TflTransitClient.fetchUpcomingStopsAfter(
+            upcomingStops = when {
+                cachedNrStops.isNotEmpty() -> cachedNrStops
+                rttStops.isNotEmpty() -> rttStops
+                else -> TflTransitClient.fetchUpcomingStopsAfter(
                     lineId = selectedRoute,
                     stopId = stop.id,
                     preferredDirection = preferredDirection,
@@ -173,11 +177,16 @@ fun UpcomingStopsDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
+                        val displayRoute = selectedRoute.replaceFirstChar { it.uppercase() }
                         Text(
                             text = if (selectedMode == 0) {
-                                "Stops after this stop • Route $selectedRoute"
+                                if (stop.isTrainStation || !rttServiceIdentity.isNullOrBlank()) {
+                                    "Calling stops • $displayRoute"
+                                } else {
+                                    "Stops after this stop • Route $displayRoute"
+                                }
                             } else {
-                                "Today's timetable • Route $selectedRoute"
+                                "Today's timetable • $displayRoute"
                             },
                             color = colors.textSecondary,
                             fontSize = 12.sp
@@ -193,35 +202,40 @@ fun UpcomingStopsDialog(
                     }
                 }
 
-                // Stops / Timetable mode switcher
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.cardElevated)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf("Stops", "Timetable").forEachIndexed { idx, label ->
-                        val active = selectedMode == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) colors.accentCta else colors.cardElevated)
-                                .clickable { selectedMode = idx }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) colors.onAccentCta else colors.textSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                // Stops / Timetable mode switcher (hide Timetable on trains — National Rail has no TfL timetable)
+                val isTrainView = stop.isTrainStation || !rttServiceIdentity.isNullOrBlank()
+                if (!isTrainView) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.cardElevated)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Stops", "Timetable").forEachIndexed { idx, label ->
+                            val active = selectedMode == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (active) colors.accentCta else colors.cardElevated)
+                                    .clickable { selectedMode = idx }
+                                    .padding(vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) colors.onAccentCta else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
+                } else {
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
 
                 // Route switcher pills

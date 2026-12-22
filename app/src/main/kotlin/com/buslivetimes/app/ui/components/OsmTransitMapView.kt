@@ -431,10 +431,10 @@ private fun createTrainStationMarker(
     val accentColor = when {
         isSelected && isDarkMode -> AndroidColor.parseColor("#A78BFA")
         isSelected -> AndroidColor.parseColor("#4F46E5")
-        isDarkMode -> AndroidColor.parseColor("#818CF8")
-        else -> AndroidColor.parseColor("#6366F1")
+        isDarkMode -> AndroidColor.parseColor("#6366F1")
+        else -> AndroidColor.parseColor("#4338CA")
     }
-    val textColor = if (isSelected && isDarkMode) {
+    val fgColor = if (isSelected && isDarkMode) {
         AndroidColor.parseColor("#0F172A")
     } else {
         AndroidColor.WHITE
@@ -443,7 +443,7 @@ private fun createTrainStationMarker(
     if (isSelected) {
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
-            alpha = 65
+            alpha = 70
         }
         canvas.drawRoundRect(
             center - half - 10f, center - half - 10f,
@@ -452,13 +452,13 @@ private fun createTrainStationMarker(
         )
     }
 
-    val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (isClosed) AndroidColor.parseColor("#EF4444") else AndroidColor.WHITE
     }
     canvas.drawRoundRect(
         center - half - 4f, center - half - 4f,
         center + half + 4f, center + half + 4f,
-        16f, 16f, whitePaint
+        16f, 16f, borderPaint
     )
 
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
@@ -468,14 +468,37 @@ private fun createTrainStationMarker(
         12f, 12f, bgPaint
     )
 
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = textColor
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textSize = if (isSelected) 28f else 22f
+    // Draw a crisp front-view train silhouette (much easier to spot than a bare "T")
+    val s = if (isSelected) 1.2f else 0.96f
+    val fgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgColor }
+    val cutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+    val railPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = fgColor
+        strokeWidth = 2.6f * s
+        strokeCap = Paint.Cap.ROUND
     }
-    val textY = center - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText("T", center, textY, textPaint)
+
+    // Train body
+    val bodyLeft = center - 9.5f * s
+    val bodyRight = center + 9.5f * s
+    val bodyTop = center - 11.5f * s
+    val bodyBottom = center + 7.5f * s
+    canvas.drawRoundRect(bodyLeft, bodyTop, bodyRight, bodyBottom, 4.2f * s, 4.2f * s, fgPaint)
+
+    // Wide cab windshield cutout
+    canvas.drawRoundRect(
+        center - 6.8f * s, center - 7.8f * s,
+        center + 6.8f * s, center - 0.8f * s,
+        2.0f * s, 2.0f * s, cutoutPaint
+    )
+
+    // Twin headlights (cutout circles)
+    canvas.drawCircle(center - 4.8f * s, center + 3.6f * s, 1.9f * s, cutoutPaint)
+    canvas.drawCircle(center + 4.8f * s, center + 3.6f * s, 1.9f * s, cutoutPaint)
+
+    // Angled tracks underneath
+    canvas.drawLine(center - 5.5f * s, center + 9.5f * s, center - 9.0f * s, center + 13.0f * s, railPaint)
+    canvas.drawLine(center + 5.5f * s, center + 9.5f * s, center + 9.0f * s, center + 13.0f * s, railPaint)
 
     return BitmapDrawable(context.resources, bitmap)
 }
