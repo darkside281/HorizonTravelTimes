@@ -90,6 +90,14 @@ fun BusDetailScreen(
         )
     }
     var showCallingStopsPopup by remember { mutableStateOf(false) }
+    var showLiveTimelinePopup by remember { mutableStateOf(false) }
+
+    if (showLiveTimelinePopup) {
+        LiveRouteTimelineDialog(
+            arrival = arrival,
+            onDismiss = { showLiveTimelinePopup = false }
+        )
+    }
 
     if (showCallingStopsPopup) {
         UpcomingStopsDialog(
@@ -741,6 +749,44 @@ fun BusDetailScreen(
                             fontSize = 10.sp
                         )
                     }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        // Live Route Timeline (Google Maps-style vertical stop list with moving bus icon)
+        val supportsLiveTimeline = !arrival.id.startsWith("nr_") &&
+            !arrival.id.startsWith("rtt_") &&
+            !arrival.id.startsWith("bt_")
+        if (supportsLiveTimeline) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showLiveTimelinePopup = true },
+                shape = RoundedCornerShape(14.dp),
+                color = colors.cardElevated,
+                border = BorderStroke(1.dp, colors.cardBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (arrival.isTrain) "Live train timeline" else "Live bus timeline",
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "→",
+                        color = colors.livePositive,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
