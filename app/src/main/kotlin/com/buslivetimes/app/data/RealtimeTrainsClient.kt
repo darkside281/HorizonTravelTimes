@@ -237,7 +237,8 @@ object RealtimeTrainsClient {
     suspend fun fetchServiceStops(
         serviceIdentity: String,
         refreshToken: String,
-        fromStationName: String? = null
+        fromStationName: String? = null,
+        includePrevious: Boolean = false
     ): List<OrderedRouteStop> = withContext(Dispatchers.IO) {
         if (serviceIdentity.isBlank() || refreshToken.isBlank()) return@withContext emptyList()
         runCatching {
@@ -316,11 +317,15 @@ object RealtimeTrainsClient {
                     add(OrderedRouteStop("rtt_loc_$i", displayName, lat, lon))
                 }
             }
-            val cleanFrom = fromStationName?.substringBefore("(")?.trim()?.removeSuffix("Rail Station")?.trim().orEmpty()
-            val startIdx = if (cleanFrom.isNotBlank()) {
-                allStops.indexOfFirst { it.name.contains(cleanFrom, ignoreCase = true) }
-            } else -1
-            if (startIdx >= 0) allStops.subList(startIdx, allStops.size) else allStops
+            if (includePrevious) {
+                allStops
+            } else {
+                val cleanFrom = fromStationName?.substringBefore("(")?.trim()?.removeSuffix("Rail Station")?.trim().orEmpty()
+                val startIdx = if (cleanFrom.isNotBlank()) {
+                    allStops.indexOfFirst { it.name.contains(cleanFrom, ignoreCase = true) }
+                } else -1
+                if (startIdx >= 0) allStops.subList(startIdx, allStops.size) else allStops
+            }
         }.onFailure { err ->
             Log.e(TAG, "fetchServiceStops failed for $serviceIdentity", err)
         }.getOrDefault(emptyList())

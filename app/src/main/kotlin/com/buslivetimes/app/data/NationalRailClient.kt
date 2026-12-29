@@ -30,9 +30,176 @@ object NationalRailClient {
     private val cachedStopsByServiceId = ConcurrentHashMap<String, List<OrderedRouteStop>>()
     private val cachedMessagesByCrs = ConcurrentHashMap<String, List<String>>()
 
+    private const val RDM_SERVICE_DETAILS_ENDPOINT =
+        "https://api1.raildata.org.uk/1010-service-details1_2/LDBWS/api/20220120/GetServiceDetails"
+
     fun getCachedStops(serviceId: String?): List<OrderedRouteStop> {
         if (serviceId.isNullOrBlank()) return emptyList()
         return cachedStopsByServiceId[serviceId].orEmpty()
+    }
+
+    /**
+     * Fetches full service details (previous + subsequent calling points with actual/forecast times)
+     * from Rail Data Marketplace GetServiceDetails/{serviceId} for the live vertical train timeline.
+     */
+    data class ServiceTimelineDetails(
+        val stops: List<OrderedRouteStop>,
+        val stopSubtitles: Map<String, String> = emptyMap(),
+        val delayReason: String = "",
+        val cancelReason: String = "",
+        val overdueMessage: String = "",
+        val isReverseFormation: Boolean = false,
+        val coachLoadings: List<CoachInfo> = emptyList()
+    )
+
+    suspend fun fetchServiceTimelineDetails(
+        serviceId: String,
+        apiToken: String,
+        boardingStationName: String? = null
+    ): ServiceTimelineDetails = withContext(Dispatchers.IO) {
+        if (serviceId.isBlank()) return@withContext ServiceTimelineDetails(emptyList())
+        val token = apiToken.trim()
+        if (token.isEmpty()) return@withContext ServiceTimelineDetails(getCachedStops(serviceId))
+        runCatching {
+            val encodedId = java.net.URLEncoder.encode(serviceId, "UTF-8")
+            val conn = (URL("$RDM_SERVICE_DETAILS_ENDPOINT/$encodedId").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 10000
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-apikey", token)
+                setRequestProperty("User-Agent", "HorizonTravelTimesAndroid/2.0")
+            }
+            val body = try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    Log.w(TAG, "GetServiceDetails HTTP $code for $serviceId")
+                    return@runCatching ServiceTimelineDetails(getCachedStops(serviceId))
+                }
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
+
+            val root = JSONObject(body)
+            val result = mutableListOf<OrderedRouteStop>()
+            val subtitles = mutableMapOf<String, String>()
+
+            val delayReason = root.optString("delayReason")
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }.orEmpty()
+            val cancelReason = root.optString("cancelReason")
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }.orEmpty()
+            val overdueMessage = root.optString("overdueMessage")
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }.orEmpty()
+            val isReverse = root.optBoolean("isReverseFormation", false)
+
+            val coachesArr = root.optJSONObject("formation")?.optJSONArray("coaches")
+            val coachLoadings = buildList {
+                if (coachesArr != null) {
+                    for (c in 0 until coachesArr.length()) {
+                        val cObj = coachesArr.optJSONObject(c) ?: continue
+                        val num = cObj.optString("number").ifBlank { "${c + 1}" }
+                        val isFirst = cObj.optString("coachClass").equals("First", ignoreCase = true)
+                        val loading = if (cObj.optBoolean("loadingSpecified", false)) {
+                            cObj.optInt("loading", -1).takeIf { it in 0..100 }
+                        } else null
+                        add(CoachInfo(number = num, isFirstClass = isFirst, loadingPercent = loading))
+                    }
+                }
+            }
+
+            fun appendCallingPoints(array: org.json.JSONArray?, prefix: String, isPrevious: Boolean) {
+                if (array == null) return
+                for (g in 0 until array.length()) {
+                    val cpList = array.optJSONObject(g)?.optJSONArray("callingPoint") ?: continue
+                    for (j in 0 until cpList.length()) {
+                        val cp = cpList.optJSONObject(j) ?: continue
+                        val name = cp.optString("locationName").trim().takeIf { it.isNotBlank() } ?: continue
+                        val st = cp.optString("st").trim()
+                        val et = cp.optString("et").trim()
+                        val at = cp.optString("at").trim()
+                        val length = cp.optInt("length", 0)
+                        val detachFront = cp.optBoolean("detachFront", false)
+                        val cpDelay = cp.optString("delayReason")
+                            .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }.orEmpty()
+                        val cancelled = cp.optBoolean("isCancelled", false) || et.equals("Cancelled", ignoreCase = true)
+                        val timeStr = when {
+                            cancelled -> "Cancelled"
+                            at.matches(Regex("\\d{2}:\\d{2}")) -> at
+                            et.matches(Regex("\\d{2}:\\d{2}")) -> et
+                            st.matches(Regex("\\d{2}:\\d{2}")) -> st
+                            et.isNotBlank() && !et.equals("On time", ignoreCase = true) -> "$st • $et"
+                            st.isNotBlank() -> st
+                            else -> ""
+                        }
+                        val stopId = "${prefix}_${serviceId}_${g}_$j"
+                        val label = if (timeStr.isNotBlank()) "$name ($timeStr)" else name
+                        result.add(OrderedRouteStop(stopId, label, 0.0, 0.0))
+
+                        val metaParts = buildList {
+                            when {
+                                cancelled -> add("Cancelled")
+                                at.matches(Regex("\\d{2}:\\d{2}")) -> add("Departed $at")
+                                at.equals("On time", ignoreCase = true) -> add("Departed on time")
+                                isPrevious -> add("Departed")
+                                et.matches(Regex("\\d{2}:\\d{2}")) && et != st -> add("Exp $et (was $st)")
+                                et.equals("Delayed", ignoreCase = true) -> add("Delayed")
+                                et.equals("On time", ignoreCase = true) -> add("On time")
+                            }
+                            if (detachFront) add("Split here")
+                            if (length > 0 && !isPrevious) add("$length coaches")
+                            if (cpDelay.isNotBlank() && cpDelay != delayReason) add(cpDelay)
+                        }
+                        if (metaParts.isNotEmpty()) {
+                            subtitles[stopId] = metaParts.joinToString(" • ")
+                        }
+                    }
+                }
+            }
+
+            // 1. Previous stops (already departed!)
+            appendCallingPoints(root.optJSONArray("previousCallingPoints"), "nr_prev", isPrevious = true)
+
+            // 2. Current / boarding station
+            val currentName = root.optString("locationName").trim().ifBlank { boardingStationName.orEmpty() }
+            if (currentName.isNotBlank()) {
+                val std = root.optString("std").trim()
+                val etd = root.optString("etd").trim()
+                val atd = root.optString("atd").trim()
+                val curTime = when {
+                    atd.matches(Regex("\\d{2}:\\d{2}")) -> atd
+                    etd.matches(Regex("\\d{2}:\\d{2}")) -> etd
+                    std.matches(Regex("\\d{2}:\\d{2}")) -> std
+                    else -> ""
+                }
+                val curId = "nr_cur_$serviceId"
+                val label = if (curTime.isNotBlank()) "$currentName ($curTime)" else currentName
+                result.add(OrderedRouteStop(curId, label, 0.0, 0.0))
+                val curSub = when {
+                    atd.matches(Regex("\\d{2}:\\d{2}")) -> "Departed $atd"
+                    etd.matches(Regex("\\d{2}:\\d{2}")) && etd != std -> "Your stop • Exp $etd (was $std)"
+                    etd.equals("On time", ignoreCase = true) -> "Your stop • On time"
+                    else -> "Your stop"
+                }
+                subtitles[curId] = curSub
+            }
+
+            // 3. Subsequent stops (upcoming!)
+            appendCallingPoints(root.optJSONArray("subsequentCallingPoints"), "nr_next", isPrevious = false)
+
+            ServiceTimelineDetails(
+                stops = if (result.isNotEmpty()) result else getCachedStops(serviceId),
+                stopSubtitles = subtitles,
+                delayReason = delayReason,
+                cancelReason = cancelReason,
+                overdueMessage = overdueMessage,
+                isReverseFormation = isReverse,
+                coachLoadings = coachLoadings
+            )
+        }.onFailure { err ->
+            Log.w(TAG, "fetchServiceTimelineDetails failed for $serviceId", err)
+        }.getOrDefault(ServiceTimelineDetails(getCachedStops(serviceId)))
     }
 
     fun getStationMessages(stationName: String?): List<String> {

@@ -28,6 +28,7 @@ object AppPreferences {
     private const val KEY_SAVED_STOP_ALIASES = "saved_stop_aliases_json"
     private const val KEY_SELECTED_ROUTES_BY_STOP = "selected_routes_by_stop_json"
     private const val KEY_NATIONAL_RAIL_TOKEN = "national_rail_ldbws_token"
+    private const val KEY_NR_SERVICE_DETAILS_KEY = "nr_service_details_api_key"
     private const val KEY_BODS_API_KEY = "bods_api_key"
     private const val KEY_RTT_USERNAME = "rtt_api_username"
     private const val KEY_RTT_PASSWORD = "rtt_api_password"
@@ -573,6 +574,19 @@ object AppPreferences {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_RTT_ENABLED, enabled)
+            .apply()
+    }
+
+    fun getNrServiceDetailsKey(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NR_SERVICE_DETAILS_KEY, "")
+            .orEmpty()
+    }
+
+    fun setNrServiceDetailsKey(context: Context, key: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_NR_SERVICE_DETAILS_KEY, key.trim())
             .apply()
     }
 

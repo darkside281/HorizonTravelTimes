@@ -754,10 +754,9 @@ fun BusDetailScreen(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
-        // Live Route Timeline (Google Maps-style vertical stop list with moving bus icon)
-        val supportsLiveTimeline = !arrival.id.startsWith("nr_") &&
-            !arrival.id.startsWith("rtt_") &&
-            !arrival.id.startsWith("bt_")
+        // Live Route Timeline (Google Maps-style vertical stop list with moving vehicle icon)
+        // Works for ALL TfL buses/rail AND National Rail (Rail Data Marketplace & Realtime Trains)!
+        val supportsLiveTimeline = !arrival.id.startsWith("bt_")
         if (supportsLiveTimeline) {
             Surface(
                 modifier = Modifier

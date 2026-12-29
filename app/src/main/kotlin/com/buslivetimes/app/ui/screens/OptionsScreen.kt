@@ -675,6 +675,45 @@ fun OptionsScreen(
                             shape = RoundedCornerShape(12.dp)
                         )
 
+                        Spacer(modifier = Modifier.height(10.dp))
+                        var serviceDetailsInput by remember { mutableStateOf(AppPreferences.getNrServiceDetailsKey(context)) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Service Details API Key (optional)",
+                                color = colors.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (serviceDetailsInput.isNotBlank()) "Saved ✓" else "Optional",
+                                color = if (serviceDetailsInput.isNotBlank()) colors.livePositive else colors.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Separate free Consumer key from raildata.org.uk 'Service Details' product — unlocks full previous stops & live train tracking.",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = serviceDetailsInput,
+                            onValueChange = {
+                                serviceDetailsInput = it
+                                AppPreferences.setNrServiceDetailsKey(context, it)
+                            },
+                            placeholder = { Text("Paste Service Details Consumer key…", fontSize = 13.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
                         Spacer(modifier = Modifier.height(14.dp))
                         CardHairline()
                         Spacer(modifier = Modifier.height(12.dp))
